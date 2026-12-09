@@ -28,4 +28,11 @@ describe("GETTING_STARTED PAT scopes", () => {
     expect(text).not.toContain("does not write to Azure DevOps")
     expect(text).toContain("| Node | 26 (developed on 26.15.0) |")
   })
+
+  it("tells the user to confirm Me in Settings and add a local board team", () => {
+    const text = readFileSync(join(process.cwd(), "GETTING_STARTED.md"), "utf8")
+    expect(text).toContain("labeled **Me**")
+    expect(text).toContain("local store for your user and this app")
+    expect(text).toContain("not your Azure DevOps team")
+  })
 })

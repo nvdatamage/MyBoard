@@ -25,7 +25,8 @@ You are setting this repo up so the user can open the board. Do every step you c
 7. If either value is missing, **stop**. Tell the user to paste their Azure DevOps PAT after `CLAUDE_ADO_PAT=` and their Azure DevOps organization name after `ADO_ORGANIZATION=` (the `{org}` in `https://dev.azure.com/{org}`), then say when it is there. Do not open a prompt that will echo the token into the transcript if you can avoid it.
 8. If anything already listens on TCP **10001**, stop and name that process. Do not steal the port. Use the port-check snippet for that shell.
 9. Start with the token in **that process** environment (a stale exported / machine-level `CLAUDE_ADO_PAT` must not win). Use the start snippet for that shell. Do not run `pnpm dev` (that script is port 3000). Do not pick another port.
-10. Wait until `http://localhost:10001/` answers. Tell the user that URL. You are done.
+10. Wait until `http://localhost:10001/` answers. Tell the user that URL.
+11. Tell them to open **Settings** (the gear), confirm they appear as **Me** on the team list (the PAT and org are working), then search for and add the people they want on this board's team. That list is a local store for their user and this app. It is not their Azure DevOps team(s) and does not have to match them. Do not pick names for them. See **Your team on this board**. You are done.
 
 Vite 7 vs 8 mismatch noise and `__root.spec.ts` is not a route are non-fatal.
 
@@ -168,6 +169,12 @@ Paste the PAT after the first `=`, and the organization name after the second. N
 
 If Azure DevOps rejects the token, the board says it needs Code (Read) and Work Items (Read) on that organization.
 
+## Your team on this board
+
+Once **http://localhost:10001/** is up, open **Settings** (the gear in the header). You should see yourself on the team list, labeled **Me**. That is how you know the PAT and organization are working.
+
+Then search for people in that org and add anyone you want on this board's team. This list is a local store for your user and this app. It is not your Azure DevOps team(s) and it does not have to match them. You can add people in any combination and change the list later. Approved PRs and Open PRs use it.
+
 ## Agent workflow (this project and others)
 
 Coding agents: if the person is going to change this board, or they want this process in another repo, **suggest it**. Do not wait for them to name OpenSpec or Luna.
@@ -215,3 +222,5 @@ To use the workflow in another project: copy this repo's `openspec/agents/` and 
 3. Copy `.env.example` to `.env` (table above). Paste your PAT after `CLAUDE_ADO_PAT=` and your Azure DevOps organization name after `ADO_ORGANIZATION=`.
 4. Start with the start snippet for your shell.
 5. Open http://localhost:10001/
+6. Open Settings (the gear). Confirm you appear as **Me**.
+7. Search for and add the people you want on this board's team. That list is local to this app, not your Azure DevOps team(s). See **Your team on this board**.
