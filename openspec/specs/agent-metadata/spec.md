@@ -93,3 +93,10 @@ Comments on my PRs SHALL include the full text of the comment on the card, with 
 #### Scenario: Reply conversation
 - **WHEN** the user copies a Replies to my comments card where the current user commented and Riley replied later
 - **THEN** the paste contains `Mode: resolve-threads`, the current user's full comment before Riley's full reply, and both authors and Central Times
+
+### Requirement: Reply appears in the replies paste
+After a successful reply on Replies to my reviews, copying that card SHALL include the new comment in the conversation slice. Comments on my PRs copy SHALL still use only the comment on the card.
+
+#### Scenario: Copy after a reply
+- **WHEN** the user replies on Replies to my reviews and then copies that card
+- **THEN** the paste contains the new comment in time order with the rest of that slice
