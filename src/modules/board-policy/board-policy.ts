@@ -218,7 +218,9 @@ export function snippet(text: string): string {
   return `${collapsed.slice(0, 100)}...`
 }
 
-export function formatCentralTime(iso: string): string {
+type ChicagoDay = { year: number; month: number; day: number }
+
+export function formatCentralTime(iso: string, now: Date = new Date()): string {
   const date = new Date(iso)
   const time = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Chicago",
@@ -228,7 +230,41 @@ export function formatCentralTime(iso: string): string {
   })
     .format(date)
     .replace(/\u202f/g, " ")
-  return `${time} ${chicagoZone(date)}`
+  const commentDay = chicagoCalendarDay(date)
+  const today = chicagoCalendarDay(now)
+  let day = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(date)
+  if (sameChicagoDay(commentDay, today)) day = "Today"
+  else if (sameChicagoDay(commentDay, previousChicagoDay(today))) day = "Yesterday"
+  return `${day}, ${time} ${chicagoZone(date)}`.replace(/\u202f/g, " ")
+}
+
+function chicagoCalendarDay(date: Date): ChicagoDay {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date)
+  const read = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value)
+  return { year: read("year"), month: read("month"), day: read("day") }
+}
+
+function previousChicagoDay(day: ChicagoDay): ChicagoDay {
+  const previous = new Date(Date.UTC(day.year, day.month - 1, day.day, 12) - 24 * 60 * 60 * 1000)
+  return {
+    year: previous.getUTCFullYear(),
+    month: previous.getUTCMonth() + 1,
+    day: previous.getUTCDate(),
+  }
+}
+
+function sameChicagoDay(left: ChicagoDay, right: ChicagoDay): boolean {
+  return left.year === right.year && left.month === right.month && left.day === right.day
 }
 
 function chicagoZone(date: Date): "CST" | "CDT" {

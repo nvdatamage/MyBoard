@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   buildBoard,
   codeSelectionFailedMessage,
@@ -867,27 +867,33 @@ describe("pull request thread writes", () => {
   }
 
   it("posts trimmed text and maps the comment without the token", async () => {
-    const { calls, fetchImpl } = recordingFetch(jsonResponse(postedComment()))
-    const reader = adoReader({
-      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
-      onError() {},
-      fetch: fetchImpl,
-    })
-    const result = await reader.replyToThread({ ...target, content: "  Landed.  " })
-    expect(calls).toHaveLength(1)
-    expect(calls[0]?.method).toBe("POST")
-    expect(calls[0]?.url).toBe(
-      "https://dev.azure.com/example/Beta/_apis/git/repositories/repo-api/pullRequests/1842/threads/12/comments?api-version=7.1",
-    )
-    expect(JSON.parse(calls[0]?.body ?? "")).toEqual({ content: "Landed.", commentType: 1 })
-    expect(calls[0]?.headers.get("content-type")).toBe("application/json")
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.value.text).toBe("Landed.")
-    expect(result.value.authorName).toBe("Casey Nguyen")
-    expect(result.value.publishedAt).toBe("4:00 PM CDT")
-    expect(result.value.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
-    assertClean(result)
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-07-17T17:00:00Z"))
+    try {
+      const { calls, fetchImpl } = recordingFetch(jsonResponse(postedComment()))
+      const reader = adoReader({
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: fetchImpl,
+      })
+      const result = await reader.replyToThread({ ...target, content: "  Landed.  " })
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.method).toBe("POST")
+      expect(calls[0]?.url).toBe(
+        "https://dev.azure.com/example/Beta/_apis/git/repositories/repo-api/pullRequests/1842/threads/12/comments?api-version=7.1",
+      )
+      expect(JSON.parse(calls[0]?.body ?? "")).toEqual({ content: "Landed.", commentType: 1 })
+      expect(calls[0]?.headers.get("content-type")).toBe("application/json")
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.value.text).toBe("Landed.")
+      expect(result.value.authorName).toBe("Casey Nguyen")
+      expect(result.value.publishedAt).toBe("Jul 15, 2026, 4:00 PM CDT")
+      expect(result.value.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
+      assertClean(result)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("patches fixed and no other fields", async () => {

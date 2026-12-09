@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   activeCommentsOnMyPrs,
   agentMetadata,
@@ -94,12 +94,46 @@ describe("snippet", () => {
 })
 
 describe("America/Chicago formatting", () => {
-  it("shows a summer instant as 3:30 PM CDT", () => {
-    expect(formatCentralTime("2026-07-15T20:30:00Z")).toBe("3:30 PM CDT")
+  const july15 = "2026-07-15T20:30:00Z"
+
+  it("shows a summer instant two Chicago days later as Jul 15, 2026, 3:30 PM CDT", () => {
+    expect(formatCentralTime(july15, new Date("2026-07-17T17:00:00Z"))).toBe("Jul 15, 2026, 3:30 PM CDT")
   })
 
-  it("shows a winter instant as 2:30 PM CST", () => {
-    expect(formatCentralTime("2026-01-15T20:30:00Z")).toBe("2:30 PM CST")
+  it("shows a winter instant as Jan 15, 2026, 2:30 PM CST", () => {
+    expect(formatCentralTime("2026-01-15T20:30:00Z", new Date("2026-01-17T17:00:00Z"))).toBe(
+      "Jan 15, 2026, 2:30 PM CST",
+    )
+  })
+
+  it("keeps a future Chicago day as a real date", () => {
+    expect(formatCentralTime(july15, new Date("2026-07-14T17:00:00Z"))).toBe("Jul 15, 2026, 3:30 PM CDT")
+  })
+
+  it("says Today on the same Chicago calendar day", () => {
+    expect(formatCentralTime(july15, new Date("2026-07-15T21:00:00Z"))).toBe("Today, 3:30 PM CDT")
+  })
+
+  it("says Yesterday for the previous Chicago calendar day", () => {
+    expect(formatCentralTime(july15, new Date("2026-07-16T17:00:00Z"))).toBe("Yesterday, 3:30 PM CDT")
+  })
+
+  it("splits Today and Yesterday at midnight in CST", () => {
+    const now = new Date("2026-01-16T12:00:00Z")
+    expect(formatCentralTime("2026-01-16T05:59:00Z", now)).toBe("Yesterday, 11:59 PM CST")
+    expect(formatCentralTime("2026-01-16T06:01:00Z", now)).toBe("Today, 12:01 AM CST")
+  })
+
+  it("splits Today and Yesterday at midnight in CDT", () => {
+    const now = new Date("2026-07-16T12:00:00Z")
+    expect(formatCentralTime("2026-07-16T04:59:00Z", now)).toBe("Yesterday, 11:59 PM CDT")
+    expect(formatCentralTime("2026-07-16T05:01:00Z", now)).toBe("Today, 12:01 AM CDT")
+  })
+
+  it("says Yesterday for the Chicago day after spring forward", () => {
+    expect(formatCentralTime("2026-03-08T13:30:00Z", new Date("2026-03-09T05:30:00Z"))).toBe(
+      "Yesterday, 8:30 AM CDT",
+    )
   })
 })
 
@@ -689,6 +723,16 @@ describe("tagged open pull requests", () => {
   })
 })
 
+function withFrozenClock(iso: string, run: () => void): void {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(new Date(iso))
+  try {
+    run()
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 describe("paste fields", () => {
   const requiredApproved = [reviewer({ id: "rev-1", vote: 10, isRequired: true })]
 
@@ -790,31 +834,40 @@ describe("agent metadata", () => {
   })
 
   it("copies a Comments on my PRs card with the full comment text", () => {
-    const long = `${"Keep this path through login.\n".repeat(4)}And the extra line.`
-    const cards = unansweredComments(
-      [
-        pr({
-          threads: [
-            thread({
-              id: 44,
-              status: "active",
-              fileRange: { path: "src/a.ts", startLine: 10, endLine: 12 },
-              comments: [comment({ authorId: other, authorName: "Riley Chen", text: long })],
-            }),
-          ],
-        }),
-      ],
-      me,
-    )
-    const paste = agentMetadata(cards[0]!, "comments")
-    expect(paste).toContain("Mode: own-pr")
-    expect(paste).toContain("Thread: 44")
-    expect(paste).toContain("Thread status: Active")
-    expect(paste).toContain("File: src/a.ts 10-12")
-    expect(paste).toContain(long)
-    expect(paste).toContain("Riley Chen")
-    expect(paste).toContain("3:30 PM CDT")
-    expect(paste.includes("...")).toBe(false)
+    withFrozenClock("2026-07-17T17:00:00Z", () => {
+      const long = `${"Keep this path through login.\n".repeat(4)}And the extra line.`
+      const cards = unansweredComments(
+        [
+          pr({
+            threads: [
+              thread({
+                id: 44,
+                status: "active",
+                fileRange: { path: "src/a.ts", startLine: 10, endLine: 12 },
+                comments: [comment({ authorId: other, authorName: "Riley Chen", text: long })],
+              }),
+            ],
+          }),
+        ],
+        me,
+      )
+      const paste = agentMetadata(cards[0]!, "comments")
+      expect(paste).toContain("Mode: own-pr")
+      expect(paste).toContain("Thread: 44")
+      expect(paste).toContain("Thread status: Active")
+      expect(paste).toContain("File: src/a.ts 10-12")
+      expect(paste).toContain(long)
+      expect(paste).toContain("Riley Chen")
+      expect(paste).toContain("Jul 15, 2026, 3:30 PM CDT")
+      expect(paste.includes("...")).toBe(false)
+    })
+  })
+
+  it("copies Today when the comment falls on the Chicago day the paste is built", () => {
+    withFrozenClock("2026-07-15T21:00:00Z", () => {
+      const cards = unansweredComments([pr({ threads: [thread()] })], me)
+      expect(agentMetadata(cards[0]!, "comments")).toContain("Today, 3:30 PM CDT")
+    })
   })
 
   it("uses File: none when the thread has no file", () => {
@@ -823,43 +876,45 @@ describe("agent metadata", () => {
   })
 
   it("copies a reply conversation with the user's comment before the later reply", () => {
-    const cards = commentReplies(
-      [
-        pr({
-          creatorId: other,
-          threads: [
-            thread({
-              comments: [
-                comment({
-                  authorId: me,
-                  authorName: "Casey Nguyen",
-                  text: "Please keep returnUrl.",
-                  publishedAt: "2026-07-15T20:30:00Z",
-                }),
-                comment({
-                  id: 2,
-                  authorId: other,
-                  authorName: "Riley Chen",
-                  text: "Agreed, I will land it.",
-                  publishedAt: "2026-07-15T21:00:00Z",
-                }),
-              ],
-            }),
-          ],
-        }),
-      ],
-      me,
-    )
-    const paste = agentMetadata(cards[0]!, "replies")
-    expect(paste).toContain("Mode: resolve-threads")
-    const userAt = paste.indexOf("Please keep returnUrl.")
-    const replyAt = paste.indexOf("Agreed, I will land it.")
-    expect(userAt).toBeGreaterThan(-1)
-    expect(replyAt).toBeGreaterThan(userAt)
-    expect(paste).toContain("Casey Nguyen")
-    expect(paste).toContain("Riley Chen")
-    expect(paste).toContain("3:30 PM CDT")
-    expect(paste).toContain("4:00 PM CDT")
+    withFrozenClock("2026-07-17T17:00:00Z", () => {
+      const cards = commentReplies(
+        [
+          pr({
+            creatorId: other,
+            threads: [
+              thread({
+                comments: [
+                  comment({
+                    authorId: me,
+                    authorName: "Casey Nguyen",
+                    text: "Please keep returnUrl.",
+                    publishedAt: "2026-07-15T20:30:00Z",
+                  }),
+                  comment({
+                    id: 2,
+                    authorId: other,
+                    authorName: "Riley Chen",
+                    text: "Agreed, I will land it.",
+                    publishedAt: "2026-07-15T21:00:00Z",
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+        me,
+      )
+      const paste = agentMetadata(cards[0]!, "replies")
+      expect(paste).toContain("Mode: resolve-threads")
+      const userAt = paste.indexOf("Please keep returnUrl.")
+      const replyAt = paste.indexOf("Agreed, I will land it.")
+      expect(userAt).toBeGreaterThan(-1)
+      expect(replyAt).toBeGreaterThan(userAt)
+      expect(paste).toContain("Casey Nguyen")
+      expect(paste).toContain("Riley Chen")
+      expect(paste).toContain("Jul 15, 2026, 3:30 PM CDT")
+      expect(paste).toContain("Jul 15, 2026, 4:00 PM CDT")
+    })
   })
 
   it("uses review-others for a teammate pull request", () => {
