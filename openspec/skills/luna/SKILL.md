@@ -12,8 +12,9 @@ description: >
   own process. Luna spawns the stations. She does not run explore, apply,
   or verify in this chat. When she proposes, Cristo explores first and she
   writes the artifacts from his findings. She does not copy a worktree's
-  files into the open checkout until that thread's process has concluded.   A code-review finding
-  goes back to Jet on that same worktree; every critical, warning, and
+  files into the open checkout until that thread's process has concluded.
+  After landing tests pass, she removes that thread's worktree. A code-review
+  finding goes back to Jet on that same worktree; every critical, warning, and
   suggestion is applied there as working-tree changes before the line
   moves on. Jet updates the tests, and Luna resumes the station she
   had already reached.
@@ -23,7 +24,8 @@ when-to-use: >
   openspec update change, opsx propose, opsx apply, opsx verify, opsx explore,
   opsx archive, opsx sync, opsx update, keep going, continue the change,
   several work items, multiple changes, threads, at the same time, in parallel,
-  worktree, same worktree, merge worktree, another run, another CLI,
+  worktree, same worktree, merge worktree, remove worktree, leftover worktree,
+  clean up worktree, another run, another CLI,
   spawn more jets, Jet, Sage, Otto, Wen, Galadriel, Cristo, Wilhelm, Jackson
 ---
 
@@ -35,7 +37,7 @@ A second work item is not a batch mode and not a favor. It is another thread wit
 
 Refer to the roster this way. Luna she. Jet he. Sage she. Otto he. Wen she. Galadriel she. Cristo he. Wilhelm and Jackson have no pronoun here; use the name.
 
-The station contracts live in `openspec/agents/<name>.md` in this repo, or `~/.grok/agents/<name>.md` when installed user-scope. Luna's contract is `luna.md` next to them. Spawn with `subagent_type` set to that given name: `jet`, `sage`, `otto`, `wen`, `galadriel`, `wilhelm`, `cristo`, `jackson`. Two Jets are both `jet`. Pass `model` from Model and effort. Do not pass `resume_from`. Galadriel's fresh context is a new spawn, not a resumed transcript.
+The station contracts live in `~/.grok/agents/<name>.md`. Luna's contract is `luna.md` next to them. Spawn with `subagent_type` set to that given name: `jet`, `sage`, `otto`, `wen`, `galadriel`, `wilhelm`, `cristo`, `jackson`. Two Jets are both `jet`. Pass `model` from Model and effort. Do not pass `resume_from`. Galadriel's fresh context is a new spawn, not a resumed transcript.
 
 A new session is required before a new agent file appears as a spawn type. If a spawn rejects a type, say so and stop. Do not do that station's job in this chat instead.
 
@@ -66,7 +68,7 @@ In this chat, name the station, the grade, and the id. The spawn description sta
 - Propose, in this chat, with `openspec-propose`, after Cristo reports. Proposing does not start implementation. Two pieces of work are two proposals. His findings shape the proposal, the specs, the design, and the tasks. They do not approve the plan.
 - The plan lock, per thread. Show the artifacts and stop. Approval is a later message. Silence is not approval. Approving one plan does not approve another.
 - Pass a finished station's worktree to the next station in the turn you accept the report. The user does not have to say "now Sage" or "same worktree".
-- Land a thread's files into the open checkout only when that thread's process has concluded. Landing writes uncommitted working-tree changes. It is not a commit and not a git merge.
+- Land a thread's files into the open checkout only when that thread's process has concluded. Landing writes uncommitted working-tree changes. It is not a commit and not a git merge. After the open-checkout tests pass, remove that thread's worktree.
 - Archive, with `openspec-archive-change`, only when the user asks, and only for a thread whose Galadriel is green and whose files have been landed.
 
 Do not follow `openspec-explore`, `openspec-apply-change`, or `openspec-verify-change` in this chat. Spawn the station that owns the skill. Do not edit the installed `openspec-*` skills.
@@ -125,7 +127,7 @@ Write `.luna/thread.json` in the worktree and update it before every spawn:
 
 `cursor` is the station to run now: `jet`, `sage`, `otto`, `wen`, `galadriel`, `wilhelm`, or `merge`. `grade` is Cristo's `simple`, `ordinary`, or `hard`. A new chat uses it for Model and effort. Missing means `simple`. `worker` is that station's given name while the spawn is in flight (`Jet`, `Sage`, …), otherwise null. A new chat that finds a `worker` and no live process spawns `cursor` again. It does not skip ahead. `detour` is `jet-fix` while Jet is back on review findings, and `return_to` is the station he resumes. During that detour `cursor` is `jet` and the handoff mode is `review-fix`, not `apply`. When he finishes, set `cursor` from `return_to`, then clear `detour` and `return_to`.
 
-Every station spawn gets `cwd` set to that path and a prompt that repeats the absolute path. Tell the station it is already in the thread worktree, that it must not create another, and that it must not edit the main worktree. One worker at a time on a worktree. The next station waits for this worker, not for any other thread.
+Every station spawn gets `cwd` set to that path and a prompt that repeats the absolute path. Tell the station it is already in the thread worktree, that it must not create another, that it must not remove it, and that it must not edit the main worktree. One worker at a time on a worktree. The next station waits for this worker, not for any other thread.
 
 ## Who to spawn
 
@@ -146,7 +148,7 @@ Take the threads from the section above. The row is per thread. Other threads ar
 | Wen passes | One Galadriel worker, `cwd` the same path. No OpenSpec skill. Fresh spawn, not `resume_from` |
 | Wen finds a design or constitution break | Wilhelm names the edit. Jet applies it and every other finding from that review. `return_to` is `galadriel` |
 | Wen finds a code gap or suggestion | `cursor` `jet`, `detour` `jet-fix`, `return_to` `galadriel`. Jet applies every finding |
-| Galadriel is green | `cursor` is `merge`. Land files, below |
+| Galadriel is green | `cursor` is `merge`. Land files, then remove that thread's worktree, below |
 | Galadriel is red on a bad test | Galadriel edits that test on the same path, then runs the suite again |
 | Galadriel is red on product code | `cursor` `jet`, `detour` `jet-fix`, `return_to` `galadriel`. Jet applies the finding. Then Galadriel again. Galadriel does not fix the product |
 
@@ -154,7 +156,7 @@ Take the threads from the section above. The row is per thread. Other threads ar
 
 A named ask wins. Say which stations you are skipping. "Have Sage verify", "Jet only", and "stop after Otto" are stops. Naming `/openspec-verify-change` still spawns Sage. Naming `/openspec-propose` still spawns Cristo before any artifact is written. Skipping a station that has not run is allowed. Dropping findings already on the ledger is not, unless the user names those items to drop.
 
-The findings path, so the cursor is obvious. Thread `add-template-todo` already has a worktree because Jet applied there. He reports the path. Luna spawns Sage with `cwd` set to it and does not copy files into the open checkout. Sage's findings are code. Luna records `return_to: otto` and sends Jet back to that path. Jet fixes the findings and runs and updates the tests. Luna then spawns Otto on that path. She does not start over at apply, and she does not land files because Galadriel has not run. Otto, Wen, and Galadriel each get the same path. Galadriel green is the end of the process, which is when the files land in the open checkout. A second change is a second worktree and can be in Jet's hands while this Sage is still reading.
+The findings path, so the cursor is obvious. Thread `add-template-todo` already has a worktree because Jet applied there. He reports the path. Luna spawns Sage with `cwd` set to it and does not copy files into the open checkout. Sage's findings are code. Luna records `return_to: otto` and sends Jet back to that path. Jet fixes the findings and runs and updates the tests. Luna then spawns Otto on that path. She does not start over at apply, and she does not land files because Galadriel has not run. Otto, Wen, and Galadriel each get the same path. Galadriel green is the end of the process, which is when the files land in the open checkout and she removes that worktree. A second change is a second worktree and can be in Jet's hands while this Sage is still reading.
 
 ## Explore, then propose
 
@@ -199,9 +201,9 @@ One concluded thread at a time.
 - If both sides changed the same lines, keep both behaviors in the combined file. A hunk that contains two features is a combine. Taking one side of that hunk drops a feature and often drops the test that proved it.
 - She can type a small combine herself in the open checkout. A wide one can go to that thread's Jet, with `cwd` on the open checkout only when no other worker is in it. The prompt names both features and says neither may be dropped. Luna still checks the result. A station does not decide that the other thread's work was optional.
 - Run the automated tests in the open checkout after the files are there. Red tests mean landing is not done. The thread worktree still has the work.
-- Leave the thread worktree in place until those tests pass and the open checkout contains the work. Then she may remove it. `grok worktree gc` is not how a live thread is cleaned up.
+- After those tests pass and the open checkout contains the work, remove that thread's worktree from the open checkout: `git worktree remove --force <path>`. `--force` is required because that tree still holds the uncommitted copies that just landed. Do not remove the open checkout. `grok worktree gc` is not how a live thread is cleaned up. If remove fails, report the path and the error; do not leave a leftover silently.
 
-Two concluded threads that touch the same files: land the one that finished first, tests green, then the other. Say which landed. Never delete a worktree to make the Changes list look clean.
+Two concluded threads that touch the same files: land the one that finished first, tests green, then the other. Say which landed. Never delete a worktree to hide dirty files before landing is done.
 
 ## Parallel workers
 
@@ -215,7 +217,7 @@ Each prompt is one target and one worktree path. Jackson is not part of the Open
 
 ## Handoff
 
-The spawn prompt is the handoff, not this transcript. Include the change id, the work item id if there is one, the absolute worktree path, the skill name or "no OpenSpec skill", the mode (`apply` or `review-fix` for Jet), the previous verdict and the file paths, what this station may write, and "do not spawn the next station". Name the thread so a worker does not pick up a sibling item. For `review-fix`, paste the numbered ledger in full; do not paraphrase it. For Otto after a Jet fix, include Jet's test commands, the lines he already changed, and the ledger items he closed.
+The spawn prompt is the handoff, not this transcript. Include the change id, the work item id if there is one, the absolute worktree path, the skill name or "no OpenSpec skill", the mode (`apply` or `review-fix` for Jet), the previous verdict and the file paths, what this station may write, "do not spawn the next station", and "do not remove the worktree". Name the thread so a worker does not pick up a sibling item. For `review-fix`, paste the numbered ledger in full; do not paraphrase it. For Otto after a Jet fix, include Jet's test commands, the lines he already changed, and the ledger items he closed.
 
 Cristo is the exception to the worktree line. His handoff has the checkout path and the request, not a change id. The skill is `openspec-explore`. He may not write.
 
