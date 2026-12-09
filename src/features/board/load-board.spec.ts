@@ -1,0 +1,361 @@
+import { describe, expect, it } from "vitest"
+import { missingTokenMessage, rosterReadFailureMessage, type PullRequest } from "~/modules/board-policy/board-policy"
+import type { AdoReader, BoardRead, PullRequestScope } from "~/server/ado/client"
+import { loadBoard, loadPullRequests, loadThreads } from "./load-board"
+
+const fakeToken = "fake-ado-token-DO-NOT-LEAK"
+const me = "user-me"
+const teammate = "user-teammate"
+const requiredApproved = [{ id: "rev-1", vote: 10, isRequired: true, hasDeclined: false }]
+
+function pullRequest(partial: Partial<PullRequest> = {}): PullRequest {
+  return {
+    id: 1842,
+    title: "Keep the return URL",
+    description: "",
+    status: "active",
+    isDraft: false,
+    creatorId: me,
+    creatorName: "Casey Nguyen",
+    creatorImageUrl: "https://example.test/casey.png",
+    project: "Beta",
+    organization: "example",
+    repository: "api",
+    repositoryId: "repo-api",
+    createdAt: "2026-07-01T12:00:00Z",
+    reviewers: requiredApproved,
+    threads: [
+      {
+        id: 12,
+        status: "active",
+        comments: [
+          {
+            id: 1,
+            authorId: "user-other",
+            authorName: "Riley Chen",
+            publishedAt: "2026-07-15T20:30:00Z",
+            text: "Please keep returnUrl.",
+          },
+        ],
+      },
+    ],
+    workItems: [],
+    ...partial,
+  }
+}
+
+function boardValue(): BoardRead {
+  return {
+    userId: me,
+    pullRequests: [
+      pullRequest({ threads: [] }),
+      pullRequest({
+        id: 1915,
+        creatorId: "someone",
+        creatorName: "Riley Chen",
+        creatorImageUrl: "https://example.test/riley.png",
+        title: "Needs review",
+        reviewers: [{ id: me, vote: 0, isRequired: false, hasDeclined: false }],
+        threads: [],
+      }),
+      pullRequest({
+        id: 2001,
+        creatorId: "someone",
+        title: "Replied",
+        reviewers: [],
+        threads: [],
+      }),
+    ],
+    failedProjects: [],
+    teammateIds: [],
+  }
+}
+
+function withThreads(read: BoardRead): BoardRead {
+  return {
+    ...read,
+    pullRequests: read.pullRequests.map((item) => {
+      if (item.id === 1842) return pullRequest()
+      if (item.id === 2001) {
+        return pullRequest({
+          id: 2001,
+          creatorId: "someone",
+          title: "Replied",
+          reviewers: [],
+          threads: [
+            {
+              id: 4,
+              status: "active",
+              comments: [
+                {
+                  id: 1,
+                  authorId: me,
+                  authorName: "Casey Nguyen",
+                  publishedAt: "2026-07-15T19:00:00Z",
+                  text: "Please look.",
+                },
+                {
+                  id: 2,
+                  authorId: "user-other",
+                  authorName: "Riley Chen",
+                  publishedAt: "2026-07-15T20:00:00Z",
+                  text: "Will do.",
+                },
+              ],
+            },
+          ],
+        })
+      }
+      return item
+    }),
+  }
+}
+
+describe("loadBoard", () => {
+  it("returns pull-request tabs before threads and comment tabs after", async () => {
+    let threadsSupplied = false
+    const reader: AdoReader = {
+      async readPullRequests() {
+        return { ok: true, value: boardValue() }
+      },
+      async readThreads(input) {
+        threadsSupplied = true
+        return { ok: true, value: withThreads(input) }
+      },
+      async readBoard() {
+        const first = await this.readPullRequests()
+        if (!first.ok) return first
+        return this.readThreads(first.value)
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+    }
+    const first = await loadPullRequests(reader)
+    expect(threadsSupplied).toBe(false)
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.approved).toHaveLength(1)
+    expect(first.value.team).toHaveLength(1)
+    expect("pending" in first.value).toBe(false)
+    expect("unanswered" in first.value).toBe(false)
+    expect("replies" in first.value).toBe(false)
+    const second = await loadThreads(reader, {
+      userId: first.value.userId,
+      pullRequests: first.value.pullRequests,
+      failedProjects: first.value.failedProjects,
+    })
+    expect(threadsSupplied).toBe(true)
+    expect(second.ok).toBe(true)
+    if (!second.ok) return
+    expect(second.value.unanswered).toHaveLength(1)
+    expect(second.value.replies).toHaveLength(1)
+    expect("pending" in second.value).toBe(false)
+    const result = await loadBoard(reader)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.unanswered).toHaveLength(1)
+    expect(result.value.approved).toHaveLength(1)
+    expect(result.value.replies).toHaveLength(1)
+    expect(result.value.team).toHaveLength(1)
+    expect("pending" in result.value).toBe(false)
+    expect(JSON.stringify(result).includes(fakeToken)).toBe(false)
+  })
+
+  it("proxies a team author image and leaves approved cards without an author", async () => {
+    const reader: AdoReader = {
+      async readPullRequests() {
+        return { ok: true, value: boardValue() }
+      },
+      async readThreads() {
+        return { ok: true, value: boardValue() }
+      },
+      async readBoard() {
+        const first = await this.readPullRequests()
+        if (!first.ok) return first
+        return this.readThreads(first.value)
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+    }
+    const first = await loadPullRequests(reader)
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.team[0]?.author?.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
+    expect(first.value.approved[0]?.author).toBeUndefined()
+    const result = await loadBoard(reader)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.team[0]?.author?.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
+    expect(result.value.approved[0]?.author).toBeUndefined()
+  })
+
+  it("names a roster error, keeps the other tabs, and leaves Open PRs empty", async () => {
+    const reader: AdoReader = {
+      async readPullRequests() {
+        return {
+          ok: true,
+          value: { ...boardValue(), rosterError: rosterReadFailureMessage },
+        }
+      },
+      async readThreads(input) {
+        return { ok: true, value: withThreads(input) }
+      },
+      async readBoard() {
+        const first = await this.readPullRequests()
+        if (!first.ok) return first
+        return this.readThreads(first.value)
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+    }
+    const first = await loadPullRequests(reader)
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.team).toEqual([])
+    expect(first.value.approved).toHaveLength(1)
+    expect(first.value.errors).toEqual([rosterReadFailureMessage])
+    const result = await loadBoard(reader)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.team).toEqual([])
+    expect(result.value.approved).toHaveLength(1)
+    expect(result.value.errors).toEqual([rosterReadFailureMessage])
+  })
+
+  it("refreshes Approved from the current user and teammates without threads", async () => {
+    let threads = 0
+    const teammatePr = pullRequest({
+      id: 1911,
+      creatorId: teammate,
+      creatorName: "Pat Lee",
+      threads: [],
+      reviewers: requiredApproved,
+    })
+    const reader: AdoReader = {
+      async readPullRequests(scope) {
+        expect(scope).toBe("team")
+        return {
+          ok: true,
+          value: {
+            userId: me,
+            pullRequests: [pullRequest({ threads: [] }), teammatePr],
+            failedProjects: [],
+            teammateIds: [teammate],
+          },
+        }
+      },
+      async readThreads() {
+        threads += 1
+        return { ok: false, message: "threads should not run" }
+      },
+      async readBoard() {
+        return { ok: false, message: "unused" }
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+    }
+    const first = await loadPullRequests(reader, "team")
+    expect(threads).toBe(0)
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.approved.map((card) => card.pullRequestId).sort()).toEqual([1842, 1911])
+    expect("unanswered" in first.value).toBe(false)
+    expect("replies" in first.value).toBe(false)
+  })
+
+  it("refreshes Open PRs from the creator set and adds tagged reviewers only when asked", async () => {
+    const outsider = pullRequest({
+      id: 3001,
+      creatorId: "user-outside",
+      creatorName: "Riley Chen",
+      threads: [],
+      reviewers: [{ id: me, vote: 5, isRequired: false, hasDeclined: false }],
+    })
+    const teamPr = pullRequest({
+      id: 1910,
+      creatorId: teammate,
+      creatorName: "Pat Lee",
+      threads: [],
+      reviewers: [],
+    })
+    const scopes: Array<PullRequestScope | undefined> = []
+    const reader: AdoReader = {
+      async readPullRequests(scope) {
+        scopes.push(scope)
+        return {
+          ok: true,
+          value: {
+            userId: me,
+            pullRequests: [pullRequest({ threads: [] }), teamPr, outsider],
+            failedProjects: [],
+            teammateIds: [teammate],
+          },
+        }
+      },
+      async readThreads() {
+        return { ok: false, message: "threads should not run" }
+      },
+      async readBoard() {
+        return { ok: false, message: "unused" }
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+    }
+    const without = await loadPullRequests(reader, "team", false)
+    expect(without.ok).toBe(true)
+    if (!without.ok) return
+    expect(without.value.team.map((card) => card.pullRequestId).sort()).toEqual([1842, 1910])
+    expect(without.value.tagged).toEqual([])
+    const withTags = await loadPullRequests(reader, "full", true)
+    expect(withTags.ok).toBe(true)
+    if (!withTags.ok) return
+    expect(withTags.value.team.map((card) => card.pullRequestId).sort()).toEqual([1842, 1910])
+    expect(withTags.value.tagged.map((card) => card.pullRequestId)).toEqual([3001])
+    expect(scopes).toEqual(["team", "full"])
+  })
+
+  it("passes a pull-request scope through and leaves an omitted scope undefined", async () => {
+    const seen: Array<PullRequestScope | undefined> = []
+    const reader: AdoReader = {
+      async readPullRequests(scope) {
+        seen.push(scope)
+        return { ok: true, value: { userId: "user-me", pullRequests: [], failedProjects: [], teammateIds: [] } }
+      },
+      async readThreads(input) {
+        return { ok: true, value: input }
+      },
+      async readBoard() {
+        return { ok: false, message: "unused" }
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+    }
+    await loadPullRequests(reader, "replies")
+    await loadPullRequests(reader)
+    expect(seen).toEqual(["replies", undefined])
+  })
+
+  it("passes through the missing-token message", async () => {
+    const reader: AdoReader = {
+      async readPullRequests() {
+        return { ok: false, message: missingTokenMessage }
+      },
+      async readThreads() {
+        return { ok: false, message: missingTokenMessage }
+      },
+      async readBoard() {
+        return { ok: false, message: missingTokenMessage }
+      },
+      async loadCode() {
+        return { ok: false, message: missingTokenMessage }
+      },
+    }
+    expect(await loadBoard(reader)).toEqual({ ok: false, message: missingTokenMessage })
+  })
+})

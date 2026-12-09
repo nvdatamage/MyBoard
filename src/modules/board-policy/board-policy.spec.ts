@@ -1,0 +1,881 @@
+import { describe, expect, it } from "vitest"
+import {
+  agentMetadata,
+  approvedPullRequests,
+  buildBoard,
+  codeWindow,
+  commentReplies,
+  displayedWorkItems,
+  filterOnlyMine,
+  formatCentralTime,
+  openPullRequests,
+  snippet,
+  teamPullRequests,
+  unansweredComments,
+  type HumanComment,
+  type PullRequest,
+  type PullRequestThread,
+  type Reviewer,
+  type WorkItem,
+} from "./board-policy"
+
+const me = "user-me"
+const other = "user-other"
+
+function comment(partial: Partial<HumanComment> & Pick<HumanComment, "authorId" | "text">): HumanComment {
+  return {
+    id: partial.id ?? 1,
+    authorName: partial.authorName ?? (partial.authorId === me ? "Casey Nguyen" : "Riley Chen"),
+    publishedAt: partial.publishedAt ?? "2026-07-15T20:30:00Z",
+    ...partial,
+  }
+}
+
+function thread(partial: Partial<PullRequestThread> = {}): PullRequestThread {
+  return {
+    id: partial.id ?? 12,
+    status: partial.status === undefined ? "active" : partial.status,
+    comments: partial.comments ?? [comment({ authorId: other, text: "Please fix this." })],
+    fileRange: partial.fileRange,
+  }
+}
+
+function reviewer(partial: Partial<Reviewer> & Pick<Reviewer, "id">): Reviewer {
+  return {
+    vote: 0,
+    isRequired: false,
+    hasDeclined: false,
+    ...partial,
+  }
+}
+
+function pr(partial: Partial<PullRequest> = {}): PullRequest {
+  return {
+    id: partial.id ?? 1842,
+    title: partial.title ?? "Keep the return URL",
+    description: partial.description ?? "",
+    status: partial.status ?? "active",
+    isDraft: partial.isDraft ?? false,
+    creatorId: partial.creatorId ?? me,
+    creatorName: partial.creatorName ?? "",
+    creatorImageUrl: partial.creatorImageUrl,
+    project: partial.project ?? "Platform",
+    organization: partial.organization ?? "example",
+    repository: partial.repository ?? "api",
+    repositoryId: partial.repositoryId ?? "repo-api",
+    createdAt: partial.createdAt ?? "2026-07-01T12:00:00Z",
+    lastMergeSourceCommit: partial.lastMergeSourceCommit,
+    reviewers: partial.reviewers ?? [],
+    threads: partial.threads ?? [],
+    workItems: partial.workItems ?? [],
+  }
+}
+
+function ids(cards: { pullRequestId: number; threadId?: number }[]): number[] {
+  return cards.map((card) => card.threadId ?? card.pullRequestId)
+}
+
+describe("snippet", () => {
+  it("keeps 100 characters with no ellipsis", () => {
+    const text = "a".repeat(100)
+    expect(snippet(text)).toBe(text)
+    expect(snippet(text).includes("...")).toBe(false)
+  })
+
+  it("adds ... after a longer snippet", () => {
+    const text = `${"a".repeat(100)}b`
+    expect(snippet(text)).toBe(`${"a".repeat(100)}...`)
+  })
+})
+
+describe("America/Chicago formatting", () => {
+  it("shows a summer instant as 3:30 PM CDT", () => {
+    expect(formatCentralTime("2026-07-15T20:30:00Z")).toBe("3:30 PM CDT")
+  })
+
+  it("shows a winter instant as 2:30 PM CST", () => {
+    expect(formatCentralTime("2026-01-15T20:30:00Z")).toBe("2:30 PM CST")
+  })
+})
+
+describe("code window", () => {
+  it("includes three surrounding lines", () => {
+    const fileText = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join("\n")
+    const window = codeWindow({ path: "src/auth/readReturnUrl.ts", fileText, startLine: 10, endLine: 12 })
+    expect(window.path).toBe("src/auth/readReturnUrl.ts")
+    expect(window.lines.map((line) => line.number)).toEqual([7, 8, 9, 10, 11, 12, 13, 14, 15])
+    expect(window.lines.filter((line) => line.highlighted).map((line) => line.number)).toEqual([10, 11, 12])
+    expect(window.truncated).toBe(false)
+  })
+
+  it("cuts a highlighted range at 40 lines", () => {
+    const fileText = Array.from({ length: 80 }, (_, index) => `line ${index + 1}`).join("\n")
+    const window = codeWindow({ path: "src/long.ts", fileText, startLine: 10, endLine: 60 })
+    const highlighted = window.lines.filter((line) => line.highlighted)
+    expect(highlighted).toHaveLength(40)
+    expect(highlighted[0]?.number).toBe(10)
+    expect(highlighted.at(-1)?.number).toBe(49)
+    expect(window.truncated).toBe(true)
+    expect(window.lines.at(-1)?.number).toBe(52)
+  })
+})
+
+describe("unanswered comments", () => {
+  it("shows a reviewer comment the user has not answered", () => {
+    const cards = unansweredComments([pr({ threads: [thread()] })], me)
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.threadId).toBe(12)
+  })
+
+  it("includes a draft pull request", () => {
+    const cards = unansweredComments([pr({ isDraft: true, threads: [thread()] })], me)
+    expect(cards).toHaveLength(1)
+  })
+
+  it("includes a pending thread", () => {
+    const cards = unansweredComments([pr({ threads: [thread({ status: "pending" })] })], me)
+    expect(cards).toHaveLength(1)
+  })
+
+  it("omits a thread when the user replied last", () => {
+    const cards = unansweredComments(
+      [
+        pr({
+          threads: [
+            thread({
+              comments: [
+                comment({ authorId: other, text: "Please fix this." }),
+                comment({ id: 2, authorId: me, text: "Done." }),
+              ],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(cards).toHaveLength(0)
+  })
+
+  it("omits resolved thread statuses", () => {
+    for (const status of ["fixed", "wontFix", "closed", "byDesign"] as const) {
+      expect(unansweredComments([pr({ threads: [thread({ status })] })], me)).toHaveLength(0)
+    }
+  })
+
+  it("omits a thread with no status", () => {
+    expect(unansweredComments([pr({ threads: [thread({ status: null })] })], me)).toHaveLength(0)
+  })
+
+  it("omits a system-only thread", () => {
+    expect(unansweredComments([pr({ threads: [thread({ comments: [] })] })], me)).toHaveLength(0)
+  })
+
+  it("omits completed and abandoned pull requests", () => {
+    expect(unansweredComments([pr({ status: "completed", threads: [thread()] })], me)).toHaveLength(0)
+    expect(unansweredComments([pr({ status: "abandoned", threads: [thread()] })], me)).toHaveLength(0)
+  })
+
+  it("ignores a deleted reply and uses the remaining human comment", () => {
+    const cards = unansweredComments(
+      [
+        pr({
+          threads: [
+            thread({
+              comments: [comment({ authorId: other, text: "Still open." })],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(cards[0]?.comment.text).toBe("Still open.")
+  })
+
+  it("orders newest unanswered comment first", () => {
+    const cards = unansweredComments(
+      [
+        pr({
+          threads: [
+            thread({
+              id: 1,
+              comments: [comment({ authorId: other, publishedAt: "2026-07-01T12:00:00Z", text: "older" })],
+            }),
+            thread({
+              id: 2,
+              comments: [comment({ authorId: other, publishedAt: "2026-07-02T12:00:00Z", text: "newer" })],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(ids(cards)).toEqual([2, 1])
+  })
+})
+
+describe("approved pull requests", () => {
+  const requiredApproved = [reviewer({ id: "rev-1", vote: 10, isRequired: true })]
+
+  it("shows an active pull request when required reviewers approved", () => {
+    expect(approvedPullRequests([pr({ reviewers: requiredApproved })], me)).toHaveLength(1)
+  })
+
+  it("copies the pull request description onto the card", () => {
+    const cards = approvedPullRequests(
+      [pr({ description: "## Summary\n\nShips the fix", reviewers: requiredApproved })],
+      me,
+    )
+    expect(cards[0]?.description).toBe("## Summary\n\nShips the fix")
+  })
+
+  it("includes a draft with the same votes", () => {
+    expect(approvedPullRequests([pr({ isDraft: true, reviewers: requiredApproved })], me)).toHaveLength(1)
+  })
+
+  it("shows a pull request with no required reviewers and one approval", () => {
+    expect(approvedPullRequests([pr({ reviewers: [reviewer({ id: "rev-1", vote: 10 })] })], me)).toHaveLength(1)
+  })
+
+  it("does not treat an optional suggestion as blocking", () => {
+    const reviewers = [
+      reviewer({ id: "rev-1", vote: 10, isRequired: true }),
+      reviewer({ id: "rev-2", vote: 5, isRequired: false }),
+    ]
+    expect(approvedPullRequests([pr({ reviewers })], me)).toHaveLength(1)
+  })
+
+  it("does not remove a pull request because a build failed", () => {
+    expect(approvedPullRequests([pr({ reviewers: requiredApproved })], me)).toHaveLength(1)
+  })
+
+  it("omits waiting for author", () => {
+    const reviewers = [reviewer({ id: "rev-1", vote: 10, isRequired: true }), reviewer({ id: "rev-2", vote: -5 })]
+    expect(approvedPullRequests([pr({ reviewers })], me)).toHaveLength(0)
+  })
+
+  it("omits rejected", () => {
+    const reviewers = [reviewer({ id: "rev-1", vote: 10, isRequired: true }), reviewer({ id: "rev-2", vote: -10 })]
+    expect(approvedPullRequests([pr({ reviewers })], me)).toHaveLength(0)
+  })
+
+  it("omits a required reviewer who only suggested", () => {
+    const reviewers = [
+      reviewer({ id: "rev-1", vote: 10, isRequired: true }),
+      reviewer({ id: "rev-2", vote: 5, isRequired: true }),
+    ]
+    expect(approvedPullRequests([pr({ reviewers })], me)).toHaveLength(0)
+  })
+
+  it("omits a required reviewer who has not voted", () => {
+    const reviewers = [
+      reviewer({ id: "rev-1", vote: 10, isRequired: true }),
+      reviewer({ id: "rev-2", vote: 0, isRequired: true }),
+    ]
+    expect(approvedPullRequests([pr({ reviewers })], me)).toHaveLength(0)
+  })
+
+  it("omits someone else's pull request", () => {
+    expect(approvedPullRequests([pr({ creatorId: other, reviewers: requiredApproved })], me)).toHaveLength(0)
+  })
+
+  it("includes a teammate while Only mine is off", () => {
+    const teammate = "user-teammate"
+    const cards = approvedPullRequests(
+      [pr({ creatorId: teammate, reviewers: requiredApproved })],
+      me,
+      [teammate],
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.createdByCurrentUser).toBe(false)
+  })
+
+  it("omits a teammate while Only mine is on", () => {
+    const teammate = "user-teammate"
+    const cards = approvedPullRequests(
+      [pr({ creatorId: teammate, reviewers: requiredApproved })],
+      me,
+      [teammate],
+    )
+    expect(filterOnlyMine(cards)).toHaveLength(0)
+  })
+
+  it("omits an outside creator even while Only mine is off", () => {
+    const teammate = "user-teammate"
+    expect(
+      approvedPullRequests([pr({ creatorId: other, reviewers: requiredApproved })], me, [teammate]),
+    ).toHaveLength(0)
+  })
+
+  it("omits completed pull requests", () => {
+    expect(approvedPullRequests([pr({ status: "completed", reviewers: requiredApproved })], me)).toHaveLength(0)
+  })
+
+  it("omits a declined required reviewer", () => {
+    const reviewers = [reviewer({ id: "rev-1", vote: 10, isRequired: true, hasDeclined: true })]
+    expect(approvedPullRequests([pr({ reviewers })], me)).toHaveLength(0)
+  })
+
+  it("does not count votedFor as extra reviewers", () => {
+    expect(approvedPullRequests([pr({ reviewers: requiredApproved })], me)).toHaveLength(1)
+  })
+
+  it("orders newest pull request first", () => {
+    const cards = approvedPullRequests(
+      [
+        pr({ id: 1, createdAt: "2026-07-01T12:00:00Z", reviewers: requiredApproved }),
+        pr({ id: 2, createdAt: "2026-07-02T12:00:00Z", reviewers: requiredApproved }),
+      ],
+      me,
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([2, 1])
+  })
+
+  it("does not put a creator on an Approved PRs card", () => {
+    const cards = approvedPullRequests(
+      [pr({ creatorName: "Casey Nguyen", creatorImageUrl: "https://example.test/casey.png", reviewers: requiredApproved })],
+      me,
+    )
+    expect(cards[0]?.author).toBeUndefined()
+    expect(cards[0]?.creatorName).toBe("Casey Nguyen")
+  })
+})
+
+describe("pending reviews", () => {
+  it("does not put a vote-0 review on its own tab list", () => {
+    const tabs = buildBoard([pr({ creatorId: other, reviewers: [reviewer({ id: me, vote: 0 })] })], me)
+    expect("pending" in tabs).toBe(false)
+    expect(tabs.team).toHaveLength(0)
+    expect(tabs.approved).toHaveLength(0)
+  })
+})
+
+describe("team pull requests", () => {
+  const teammate = "user-teammate"
+  const outsider = "user-outside"
+
+  it("shows a teammate's active pull request", () => {
+    const cards = teamPullRequests(
+      [
+        pr({
+          id: 1910,
+          creatorId: teammate,
+          creatorName: "Pat Lee",
+          creatorImageUrl: "https://example.test/pat.png",
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.pullRequestId).toBe(1910)
+    expect(cards[0]?.author).toEqual({
+      name: "Pat Lee",
+      initials: "PL",
+      imageUrl: "https://example.test/pat.png",
+    })
+  })
+
+  it("includes a draft", () => {
+    expect(
+      teamPullRequests([pr({ creatorId: teammate, isDraft: true })], me, [teammate]),
+    ).toHaveLength(1)
+  })
+
+  it("shows the current user's pull request when the roster is empty", () => {
+    const cards = teamPullRequests(
+      [pr({ creatorName: "Casey Nguyen", creatorImageUrl: "https://example.test/casey.png" })],
+      me,
+      [],
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.author).toEqual({
+      name: "Casey Nguyen",
+      initials: "CN",
+      imageUrl: "https://example.test/casey.png",
+    })
+    expect(cards[0]?.createdByCurrentUser).toBe(true)
+  })
+
+  it("records that a teammate created the pull request", () => {
+    const cards = teamPullRequests([pr({ creatorId: teammate, creatorName: "Pat Lee" })], me, [teammate])
+    expect(cards[0]?.createdByCurrentUser).toBe(false)
+  })
+
+  it("omits an outside creator who has a teammate reviewer", () => {
+    expect(
+      teamPullRequests(
+        [pr({ creatorId: outsider, reviewers: [reviewer({ id: teammate, vote: 0 })] })],
+        me,
+        [teammate],
+      ),
+    ).toHaveLength(0)
+  })
+
+  it("omits an abandoned pull request", () => {
+    expect(
+      teamPullRequests([pr({ creatorId: teammate, status: "abandoned" })], me, [teammate]),
+    ).toHaveLength(0)
+  })
+
+  it("omits a completed pull request", () => {
+    expect(
+      teamPullRequests([pr({ creatorId: teammate, status: "completed" })], me, [teammate]),
+    ).toHaveLength(0)
+  })
+
+  it("sorts by pull request id descending", () => {
+    const cards = teamPullRequests(
+      [pr({ id: 10, creatorId: me }), pr({ id: 30, creatorId: teammate }), pr({ id: 20, creatorId: me })],
+      me,
+      [teammate],
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([30, 20, 10])
+  })
+})
+
+describe("tagged open pull requests", () => {
+  const teammate = "user-teammate"
+  const outsider = "user-outside"
+
+  it("includes an outside author's pull request when the user is a direct reviewer", () => {
+    const cards = openPullRequests(
+      [pr({ creatorId: outsider, creatorName: "Riley Chen", reviewers: [reviewer({ id: me, vote: 10 })] })],
+      me,
+      [teammate],
+      { includeTagged: true },
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.creatorId).toBe(outsider)
+  })
+
+  it("shows a team pull request that is also tagged only once", () => {
+    const cards = openPullRequests(
+      [pr({ id: 44, creatorId: me, reviewers: [reviewer({ id: me, vote: 0 })] })],
+      me,
+      [],
+      { includeTagged: true },
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.pullRequestId).toBe(44)
+  })
+
+  it("does not count a group reviewer as a tag", () => {
+    expect(
+      openPullRequests(
+        [pr({ creatorId: outsider, reviewers: [reviewer({ id: "group-1", vote: 0 })] })],
+        me,
+        [teammate],
+        { includeTagged: true },
+      ),
+    ).toHaveLength(0)
+  })
+
+  it("omits a declined direct review from the tagged set", () => {
+    expect(
+      openPullRequests(
+        [pr({ creatorId: outsider, reviewers: [reviewer({ id: me, vote: 0, hasDeclined: true })] })],
+        me,
+        [],
+        { includeTagged: true },
+      ),
+    ).toHaveLength(0)
+  })
+
+  it("omits tagged pull requests while Only mine is on", () => {
+    const cards = openPullRequests(
+      [
+        pr({ id: 1, creatorId: me }),
+        pr({ id: 2, creatorId: outsider, reviewers: [reviewer({ id: me, vote: 0 })] }),
+      ],
+      me,
+      [],
+      { includeTagged: true, onlyMine: true },
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([1])
+  })
+})
+
+describe("paste fields", () => {
+  const requiredApproved = [reviewer({ id: "rev-1", vote: 10, isRequired: true })]
+
+  it("keeps the repository name on a comment card when it matches the project", () => {
+    const cards = unansweredComments(
+      [pr({ project: "MyBoard", repository: "myboard", threads: [thread()] })],
+      me,
+    )
+    expect(cards[0]?.repository).toBeUndefined()
+    expect(cards[0]?.repositoryName).toBe("myboard")
+    expect(cards[0]?.description).toBe("")
+    expect(cards[0]?.threadStatus).toBe("active")
+    expect(cards[0]?.creatorName).toBe("")
+  })
+
+  it("keeps the repository name on a pull request card when it matches the project", () => {
+    const cards = approvedPullRequests(
+      [pr({ project: "MyBoard", repository: "myboard", reviewers: requiredApproved })],
+      me,
+    )
+    expect(cards[0]?.repository).toBeUndefined()
+    expect(cards[0]?.repositoryName).toBe("myboard")
+  })
+})
+
+describe("agent metadata", () => {
+  it("copies an Open PRs card from someone else", () => {
+    const cards = teamPullRequests(
+      [
+        pr({
+          id: 1910,
+          title: "Fix login",
+          description: "Ships the fix",
+          creatorId: other,
+          creatorName: "Casey",
+          project: "Platform",
+          repository: "api",
+          reviewers: [reviewer({ id: me, vote: 0 })],
+          workItems: [{ id: 10, title: "Login fails", type: "Bug" }],
+        }),
+      ],
+      me,
+      [other],
+    )
+    const paste = agentMetadata(cards[0]!, "team")
+    expect(paste).toContain("Mode: review-others")
+    expect(paste).toContain("Org: example")
+    expect(paste).toContain("Project: Platform")
+    expect(paste).toContain("Repository: api")
+    expect(paste).toContain("Pull request: 1910")
+    expect(paste).toContain("Title: Fix login")
+    expect(paste).toContain("Draft: no")
+    expect(paste).toContain("URL: https://dev.azure.com/example/Platform/_git/api/pullrequest/1910")
+    expect(paste).toContain("Author: Casey")
+    expect(paste).toContain("Bug 10")
+    expect(paste).toContain("Login fails")
+    expect(paste).toContain("Ships the fix")
+  })
+
+  it("lists every linked work item in fetch order, including items the card hides", () => {
+    const workItems = [
+      item(3, "Bug"),
+      item(4, "Task"),
+      item(5, "Task"),
+      item(1, "Feature"),
+      item(2, "Feature"),
+    ]
+    const cards = teamPullRequests(
+      [
+        pr({
+          creatorId: other,
+          creatorName: "Casey",
+          reviewers: [reviewer({ id: me, vote: 0 })],
+          workItems,
+        }),
+      ],
+      me,
+      [other],
+    )
+    const paste = agentMetadata(cards[0]!, "team")
+    const listed = workItems.flatMap((entry) => [`${entry.type} ${entry.id}`, entry.title]).join("\n")
+    expect(paste).toContain(`Work items:\n${listed}`)
+    expect(displayedWorkItems(workItems)).toEqual({
+      items: [workItems[3], workItems[4]],
+      hiddenCount: 3,
+    })
+  })
+
+  it("uses none for a blank description and no work items", () => {
+    const cards = teamPullRequests(
+      [pr({ creatorId: other, creatorName: "Casey", reviewers: [reviewer({ id: me, vote: 0 })] })],
+      me,
+      [other],
+    )
+    const paste = agentMetadata(cards[0]!, "team")
+    expect(paste).toContain("Work items: none")
+    expect(paste).toContain("Description: none")
+  })
+
+  it("copies a Comments on my PRs card with the full comment text", () => {
+    const long = `${"Keep this path through login.\n".repeat(4)}And the extra line.`
+    const cards = unansweredComments(
+      [
+        pr({
+          threads: [
+            thread({
+              id: 44,
+              status: "active",
+              fileRange: { path: "src/a.ts", startLine: 10, endLine: 12 },
+              comments: [comment({ authorId: other, authorName: "Riley Chen", text: long })],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    const paste = agentMetadata(cards[0]!, "comments")
+    expect(paste).toContain("Mode: own-pr")
+    expect(paste).toContain("Thread: 44")
+    expect(paste).toContain("Thread status: Active")
+    expect(paste).toContain("File: src/a.ts 10-12")
+    expect(paste).toContain(long)
+    expect(paste).toContain("Riley Chen")
+    expect(paste).toContain("3:30 PM CDT")
+    expect(paste.includes("...")).toBe(false)
+  })
+
+  it("uses File: none when the thread has no file", () => {
+    const cards = unansweredComments([pr({ threads: [thread()] })], me)
+    expect(agentMetadata(cards[0]!, "comments")).toContain("File: none")
+  })
+
+  it("copies a reply conversation with the user's comment before the later reply", () => {
+    const cards = commentReplies(
+      [
+        pr({
+          creatorId: other,
+          threads: [
+            thread({
+              comments: [
+                comment({
+                  authorId: me,
+                  authorName: "Casey Nguyen",
+                  text: "Please keep returnUrl.",
+                  publishedAt: "2026-07-15T20:30:00Z",
+                }),
+                comment({
+                  id: 2,
+                  authorId: other,
+                  authorName: "Riley Chen",
+                  text: "Agreed, I will land it.",
+                  publishedAt: "2026-07-15T21:00:00Z",
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    const paste = agentMetadata(cards[0]!, "replies")
+    expect(paste).toContain("Mode: resolve-threads")
+    const userAt = paste.indexOf("Please keep returnUrl.")
+    const replyAt = paste.indexOf("Agreed, I will land it.")
+    expect(userAt).toBeGreaterThan(-1)
+    expect(replyAt).toBeGreaterThan(userAt)
+    expect(paste).toContain("Casey Nguyen")
+    expect(paste).toContain("Riley Chen")
+    expect(paste).toContain("3:30 PM CDT")
+    expect(paste).toContain("4:00 PM CDT")
+  })
+
+  it("uses review-others for a teammate pull request", () => {
+    const cards = teamPullRequests([pr({ creatorId: other, creatorName: "Riley Chen" })], me, [other])
+    expect(agentMetadata(cards[0]!, "team")).toContain("Mode: review-others")
+  })
+
+  it("uses own-pr for an Open PRs card the current user created", () => {
+    const cards = teamPullRequests([pr({ creatorId: me, creatorName: "Casey Nguyen" })], me, [])
+    expect(agentMetadata(cards[0]!, "team")).toContain("Mode: own-pr")
+  })
+
+  it("copies an approved card with no visible author", () => {
+    const cards = approvedPullRequests(
+      [pr({ creatorName: "Casey", reviewers: [reviewer({ id: "rev-1", vote: 10, isRequired: true })] })],
+      me,
+    )
+    const paste = agentMetadata(cards[0]!, "approved")
+    expect(cards[0]?.author).toBeUndefined()
+    expect(paste).toContain("Mode: none")
+    expect(paste).toContain("Author: Casey")
+    expect(paste).toContain("The user will say what to do with this approved pull request.")
+  })
+
+  it("uses Author: ? when the creator name is missing", () => {
+    const cards = teamPullRequests([pr({ creatorId: other, reviewers: [reviewer({ id: me, vote: 0 })] })], me, [other])
+    expect(agentMetadata(cards[0]!, "team")).toContain("Author: ?")
+  })
+})
+
+describe("comment replies", () => {
+  const replied = [
+    comment({ authorId: me, text: "Please keep returnUrl." }),
+    comment({ id: 2, authorId: other, text: "Agreed.", publishedAt: "2026-07-15T21:00:00Z" }),
+  ]
+
+  it("shows a later human reply on someone else's pull request", () => {
+    const cards = commentReplies([pr({ creatorId: other, threads: [thread({ comments: replied })] })], me)
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.comment.authorName).toBe("Riley Chen")
+  })
+
+  it("includes a pending thread", () => {
+    expect(
+      commentReplies([pr({ creatorId: other, threads: [thread({ status: "pending", comments: replied })] })], me),
+    ).toHaveLength(1)
+  })
+
+  it("still shows the thread when the user wrote again after the reply", () => {
+    const comments = [
+      ...replied,
+      comment({ id: 3, authorId: me, text: "Thanks.", publishedAt: "2026-07-15T22:00:00Z" }),
+    ]
+    const cards = commentReplies([pr({ creatorId: other, threads: [thread({ comments })] })], me)
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.comment.text).toBe("Agreed.")
+  })
+
+  it("includes a draft created by someone else", () => {
+    expect(
+      commentReplies([pr({ creatorId: other, isDraft: true, threads: [thread({ comments: replied })] })], me),
+    ).toHaveLength(1)
+  })
+
+  it("omits a comment with no later reply", () => {
+    expect(
+      commentReplies(
+        [pr({ creatorId: other, threads: [thread({ comments: [comment({ authorId: me, text: "Please look." })] })] })],
+        me,
+      ),
+    ).toHaveLength(0)
+  })
+
+  it("omits an earlier comment that is not a reply", () => {
+    const comments = [
+      comment({ authorId: other, text: "First." }),
+      comment({ id: 2, authorId: me, text: "My note.", publishedAt: "2026-07-15T21:00:00Z" }),
+    ]
+    expect(commentReplies([pr({ creatorId: other, threads: [thread({ comments })] })], me)).toHaveLength(0)
+  })
+
+  it("omits resolved threads", () => {
+    expect(
+      commentReplies([pr({ creatorId: other, threads: [thread({ status: "fixed", comments: replied })] })], me),
+    ).toHaveLength(0)
+  })
+
+  it("keeps a comment on the user's own pull request off the replies tab", () => {
+    expect(commentReplies([pr({ creatorId: me, threads: [thread({ comments: replied })] })], me)).toHaveLength(0)
+  })
+
+  it("omits completed pull requests", () => {
+    expect(
+      commentReplies([pr({ creatorId: other, status: "completed", threads: [thread({ comments: replied })] })], me),
+    ).toHaveLength(0)
+  })
+
+  it("orders newest reply first", () => {
+    const cards = commentReplies(
+      [
+        pr({
+          creatorId: other,
+          threads: [
+            thread({
+              id: 1,
+              comments: [
+                comment({ authorId: me, text: "a" }),
+                comment({ id: 2, authorId: other, text: "old", publishedAt: "2026-07-01T12:00:00Z" }),
+              ],
+            }),
+            thread({
+              id: 2,
+              comments: [
+                comment({ authorId: me, text: "b" }),
+                comment({ id: 2, authorId: other, text: "new", publishedAt: "2026-07-02T12:00:00Z" }),
+              ],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(ids(cards)).toEqual([2, 1])
+  })
+})
+
+function item(id: number, type: string, title = `${type} ${id}`): WorkItem {
+  return { id, title, type }
+}
+
+describe("displayed work items", () => {
+  it("returns empty with no hidden count", () => {
+    expect(displayedWorkItems([])).toEqual({ items: [], hiddenCount: 0 })
+  })
+
+  it("returns a single item", () => {
+    const items = [item(1, "Task")]
+    expect(displayedWorkItems(items)).toEqual({ items, hiddenCount: 0 })
+  })
+
+  it("ranks FEATURE before a padded bug type", () => {
+    const bug = item(1, " bug ", "Crash")
+    const feature = item(2, "FEATURE", "Search")
+    expect(displayedWorkItems([bug, feature])).toEqual({
+      items: [feature, bug],
+      hiddenCount: 0,
+    })
+  })
+
+  it("ranks a user story above a bug when two items are linked", () => {
+    const bug = item(10, "Bug", "Login fails")
+    const story = item(12, "User Story", "Save draft")
+    expect(displayedWorkItems([bug, story])).toEqual({ items: [story, bug], hiddenCount: 0 })
+  })
+
+  it("shows all three after ranking two user stories then a bug", () => {
+    const bug = item(3, "Bug")
+    const first = item(1, "User Story")
+    const second = item(2, "User Story")
+    expect(displayedWorkItems([bug, first, second])).toEqual({
+      items: [first, second, bug],
+      hiddenCount: 0,
+    })
+  })
+
+  it("keeps the first two ranked items and hides two of four", () => {
+    const feature = item(1, "Feature")
+    const story = item(2, "Story")
+    const bug = item(3, "Bug")
+    const task = item(4, "Task")
+    expect(displayedWorkItems([task, bug, story, feature])).toEqual({
+      items: [feature, story],
+      hiddenCount: 2,
+    })
+  })
+
+  it("shows two features among five and hides three", () => {
+    const first = item(1, "Feature")
+    const second = item(2, "Feature")
+    const extra = [item(3, "Bug"), item(4, "Task"), item(5, "Task")]
+    expect(displayedWorkItems([...extra, first, second])).toEqual({
+      items: [first, second],
+      hiddenCount: 3,
+    })
+  })
+
+  it("shows a feature then a bug among seven and hides five", () => {
+    const feature = item(1, "Feature")
+    const bug = item(2, "Bug")
+    const tasks = [3, 4, 5, 6, 7].map((id) => item(id, "Task"))
+    expect(displayedWorkItems([...tasks, bug, feature])).toEqual({
+      items: [feature, bug],
+      hiddenCount: 5,
+    })
+  })
+
+  it("treats User Story and Story as the same rank and keeps fetch order", () => {
+    const story = item(1, "Story")
+    const userStory = item(2, "User Story")
+    expect(displayedWorkItems([story, userStory]).items).toEqual([story, userStory])
+  })
+
+  it("ranks Task above Epic when both fit", () => {
+    const epic = item(1, "Epic")
+    const task = item(2, "Task")
+    expect(displayedWorkItems([epic, task]).items).toEqual([task, epic])
+  })
+
+  it("does not mutate the input array", () => {
+    const items = [item(1, "Task"), item(2, "Feature")]
+    displayedWorkItems(items)
+    expect(items.map((entry) => entry.id)).toEqual([1, 2])
+  })
+})

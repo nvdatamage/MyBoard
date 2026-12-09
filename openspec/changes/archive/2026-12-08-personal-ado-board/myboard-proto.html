@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MyBoard</title>
+  <style>
+/* OD-LAYOUT-PRIMITIVES v1 — structure only: display, flex/grid, overflow, wrapping, ratio, geometry.
+   Put this @layer first; product CSS outside the layer wins ordinary layout rules.
+   Native hidden and closed-dialog states take precedence over component display rules. */
+@layer od-layout {
+  [hidden]:not([hidden="until-found" i]) { display: none !important; }
+  dialog:not([open]) { display: none !important; }
+
+  :where(.od-stack,.od-row,.od-row-top,.od-cluster,.od-grid,.od-field,.od-stat,.od-cell,.od-tile) > :where(*) { min-width: 0; }
+
+  /* containers */
+  .od-stack   { display: flex; flex-direction: column; gap: var(--od-gap, 8px); }
+  .od-row     { display: flex; align-items: center; gap: var(--od-gap, 8px); }
+  .od-row-top { display: flex; align-items: flex-start; gap: var(--od-gap, 8px); }
+  .od-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--od-gap, 8px); }
+  .od-fill    { flex: 1 1 0; min-width: 0; }
+  .od-fixed   { flex: none; }
+  .od-grid    { display: grid; gap: var(--od-gap, 12px); grid-template-columns: repeat(var(--od-cols, 3), minmax(0, 1fr)); }
+
+  /* stacked information: each piece is its own line — never sibling inline spans */
+  .od-stat, .od-field, .od-cell { display: grid; gap: var(--od-gap, 2px); }
+  :where(.od-stat,.od-field,.od-cell) > :where(*) { display: block; }
+  .od-tile { display: grid; grid-template-rows: auto 1fr; }
+  :where(.od-tile) > :where(*) { display: block; }
+
+  /* media keeps its intrinsic ratio by default; never a distorted or cropped
+     cover by accident. height:auto lets the ratio win over an <img height="…">
+     attribute. Cropping to a uniform box is an explicit opt-in: set --od-ratio
+     AND add .od-media-cover together (per the core rule, only where a crop is
+     deliberate — tile thumbs, decorative fills — never on full-frame content). */
+  .od-media { display: block; width: 100%; height: auto; aspect-ratio: var(--od-ratio, auto); }
+  .od-media-cover { object-fit: cover; }
+
+  /* functional inline SVG icons opt into bounded geometry; content SVGs keep their own */
+  .od-icon { display: inline-block; inline-size: var(--od-icon-size, 1em); block-size: var(--od-icon-size, 1em); flex: none; }
+
+  /* data text only — authored copy is rewritten to its budget instead */
+  .od-truncate { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .od-clamp-2, .od-clamp-3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .od-clamp-2 { -webkit-line-clamp: 2; }
+  .od-clamp-3 { -webkit-line-clamp: 3; }
+  .od-lines-2 { min-height: calc(2 * 1.4em); }   /* block-level reservation for a shared baseline */
+  .od-nowrap  { white-space: nowrap; }           /* 数字+单位 · 价格+起 · 日期+星期 */
+  .od-keep    { word-break: keep-all; overflow-wrap: anywhere; } /* CJK labels break at spaces / <wbr> first */
+
+  /* screen skeleton (optional): bars take their own space, the middle scrolls — no padding guessed for chrome */
+  .od-screen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+  .od-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+
+  /* horizontal rail: the next item peeks at the edge; trailing room survives overflow */
+  .od-rail { display: flex; gap: var(--od-gap, 8px); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+             padding-inline: var(--od-rail-pad, 16px); scroll-padding-inline: var(--od-rail-pad, 16px); }
+  .od-rail::-webkit-scrollbar { display: none; }
+  :where(.od-rail) > :where(*) { flex: none; scroll-snap-align: start; }
+  :where(.od-rail) > :where(:last-child) { margin-inline-end: var(--od-rail-pad, 16px); }
+
+  .od-spacer { flex: none; visibility: hidden; pointer-events: none; }
+  .od-touch  { min-width: 44px; min-height: 44px; }
+}
+:root [hidden]:where(:not([hidden="until-found" i])) { display: none; }
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+    :root {
+      --header: #3b5998;
+      --canvas: #d8dfea;
+      --card: #ffffff;
+      --line: #bdc7d8;
+      --ink: #3e4654;
+      --link: #3b5998;
+      --tab: #e7ebf2;
+      --mark: #fff3a0;
+      --on-avatar: #ffffff;
+      --avatar-riley: #3b5998;
+      --avatar-jordan: #3e4654;
+      --avatar-casey: #0f3d2e;
+      --dim: rgba(0, 0, 0, 0.25);
+      --text: 20px;
+      --title: 24px;
+      --name: 22px;
+      --brand: 36px;
+      --refresh: 22px;
+      --space-2: 8px;
+      --space-4: 16px;
+      --space-5: 24px;
+      --space-6: 32px;
+      --space-7: 48px;
+      --space-8: 56px;
+      --focus: 3px solid #3b5998;
+      --font-slab: "IosevkaTermSlab Nerd Font Mono", "IosevkaTermSlab NFM", monospace;
+      --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", sans-serif;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: var(--font-ui);
+      font-size: var(--text);
+      line-height: 1.5;
+    }
+
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: var(--text);
+      line-height: 1.5;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: var(--text);
+      line-height: 1.5;
+      color: var(--ink);
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 0;
+      cursor: pointer;
+    }
+
+    button:hover,
+    button:focus-visible {
+      color: var(--ink);
+    }
+
+    :focus-visible {
+      outline: var(--focus);
+      outline-offset: 2px;
+    }
+
+    p,
+    h1,
+    h2 {
+      margin: 0;
+    }
+
+    .bar {
+      background: var(--header);
+      color: var(--on-avatar);
+    }
+
+    .bar-inner {
+      --od-gap: var(--space-4);
+      justify-content: space-between;
+      padding: var(--space-4) var(--space-8);
+    }
+
+    .brand {
+      color: var(--on-avatar);
+      font-family: var(--font-slab);
+      font-size: var(--brand);
+      font-weight: bold;
+      line-height: 1.2;
+    }
+
+    .refresh {
+      color: var(--link);
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-bottom-width: 4px;
+      font-family: var(--font-slab);
+      font-size: var(--refresh);
+      font-weight: bold;
+      min-height: 48px;
+      padding: var(--space-2) var(--space-5);
+    }
+
+    .refresh:hover,
+    .refresh:focus-visible,
+    .refresh[aria-busy="true"] {
+      color: var(--link);
+      background: var(--card);
+    }
+
+    .refresh:focus-visible {
+      outline-color: var(--on-avatar);
+    }
+
+    .column {
+      --od-gap: var(--space-4);
+      width: min(1120px, calc(100% - 32px));
+      margin: var(--space-5) auto var(--space-7);
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .tab {
+      background: var(--tab);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-top: 4px solid var(--tab);
+      font-family: var(--font-slab);
+      padding: 12px var(--space-4);
+      min-height: 48px;
+      text-align: left;
+    }
+
+    .tab:hover {
+      background: var(--card);
+      color: var(--ink);
+      border-top-color: var(--tab);
+    }
+
+    .tab[aria-selected="true"] {
+      background: var(--card);
+      color: var(--ink);
+      border-top-color: var(--header);
+      font-weight: bold;
+    }
+
+    .board {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+      gap: var(--space-4);
+    }
+
+    .board > .card {
+      min-width: 0;
+    }
+
+    .card {
+      display: grid;
+      gap: 8px;
+      align-content: start;
+      background: var(--card);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      padding: var(--space-5);
+      text-decoration: none;
+    }
+
+    article.card {
+      cursor: pointer;
+    }
+
+    a.card:hover,
+    article.card:hover {
+      border-color: var(--header);
+      color: var(--ink);
+    }
+
+    .title {
+      color: var(--ink);
+      font-size: var(--title);
+      font-weight: bold;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+
+    .facts {
+      display: grid;
+      gap: 2px;
+    }
+
+    .factline {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 20px;
+      row-gap: 2px;
+      min-width: 0;
+    }
+
+    .pair {
+      white-space: nowrap;
+    }
+
+    .pair strong {
+      margin-right: 6px;
+    }
+
+    .work {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr);
+      column-gap: 12px;
+      row-gap: 2px;
+      align-items: baseline;
+      min-width: 0;
+    }
+
+    .work-empty {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .work-label {
+      font-weight: bold;
+    }
+
+    .work-id {
+      white-space: nowrap;
+    }
+
+    .work-name {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .who {
+      display: grid;
+      grid-template-columns: 48px minmax(0, 1fr);
+      column-gap: 12px;
+      align-items: center;
+      min-width: 0;
+    }
+
+    .who-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: 12px;
+      row-gap: 0;
+    }
+
+    .draft {
+      justify-self: start;
+      color: var(--ink);
+      background: var(--mark);
+      border: 1px solid var(--line);
+      font-weight: bold;
+      padding: 2px var(--space-2);
+      line-height: 1.4;
+    }
+
+    .tight {
+      --od-gap: 4px;
+    }
+
+    .name {
+      color: var(--ink);
+      font-size: var(--name);
+      font-weight: bold;
+      line-height: 1.4;
+    }
+
+    .avatar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 48px;
+      height: 48px;
+      flex: none;
+      border: 1px solid var(--line);
+      background: var(--avatar, var(--header));
+      color: var(--on-avatar);
+      font-size: var(--text);
+      font-weight: bold;
+      line-height: 1;
+    }
+
+    .avatar.riley { background: var(--avatar-riley); }
+    .avatar.jordan { background: var(--avatar-jordan); }
+    .avatar.casey { background: var(--avatar-casey); }
+
+    .snippet,
+    .comment-text,
+    .path,
+    .note {
+      color: var(--ink);
+      overflow-wrap: anywhere;
+    }
+
+    .path {
+      font-weight: bold;
+    }
+
+    .go,
+    .card a {
+      color: var(--link);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .card a:hover,
+    .go:hover {
+      color: var(--link);
+    }
+
+    .modal {
+      color: var(--ink);
+      background: var(--card);
+      border: 1px solid var(--line);
+      padding: 0;
+      width: min(720px, calc(100vw - 48px));
+      max-height: calc(100vh - 48px);
+      overflow: auto;
+    }
+
+    .modal::backdrop {
+      background: var(--dim);
+    }
+
+    .modal-body {
+      --od-gap: var(--space-4);
+      width: 100%;
+      padding: var(--space-5);
+    }
+
+    .close {
+      color: var(--link);
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-bottom-width: 4px;
+      font-weight: bold;
+      padding: var(--space-2) var(--space-4);
+    }
+
+    .close:hover,
+    .close:focus-visible {
+      color: var(--link);
+      background: var(--card);
+    }
+
+    .code {
+      margin: 0;
+      max-width: 100%;
+      overflow-x: auto;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: var(--font-slab);
+      font-size: var(--text);
+      line-height: 1.5;
+      padding: 12px 0;
+    }
+
+    .code span {
+      display: block;
+      padding: 0 12px;
+      white-space: pre;
+    }
+
+    .hit {
+      background: var(--mark);
+    }
+
+    @media (max-width: 768px) {
+      .bar-inner {
+        padding: var(--space-4);
+      }
+
+      .brand {
+        font-size: 28px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        scroll-behavior: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="bar">
+    <div class="bar-inner od-row">
+      <h1 class="brand od-fill">MyBoard</h1>
+      <button type="button" class="refresh od-touch od-fixed" id="refresh">Refresh</button>
+    </div>
+  </header>
+
+  <main class="column od-stack">
+    <div class="tabs" role="tablist" aria-label="My pull requests">
+      <button type="button" class="tab" role="tab" id="tab-comments" aria-controls="panel-comments" aria-selected="true" tabindex="0">Comments on my PRs</button>
+      <button type="button" class="tab" role="tab" id="tab-approved" aria-controls="panel-approved" aria-selected="false" tabindex="-1">Approved PRs</button>
+      <button type="button" class="tab" role="tab" id="tab-review" aria-controls="panel-review" aria-selected="false" tabindex="-1">Needs my review</button>
+      <button type="button" class="tab" role="tab" id="tab-replies" aria-controls="panel-replies" aria-selected="false" tabindex="-1">Replies to my comments</button>
+    </div>
+
+    <div class="board" role="tabpanel" id="panel-comments" aria-labelledby="tab-comments">
+      <article class="card" id="card-c1" tabindex="0" data-dialog="dlg-c1">
+        <div class="facts">
+          <p class="factline">
+            <span class="pair"><strong>PR</strong> 1842</span>
+            <span class="pair"><strong>Thread</strong> 12</span>
+          </p>
+          <p class="factline">
+            <span class="pair"><strong>Project</strong> Platform</span>
+            <span class="pair"><strong>Repository</strong> api</span>
+          </p>
+        </div>
+        <h2 class="title">Keep the return URL through the login redirect</h2>
+        <div class="work">
+          <p class="work-label">Work</p>
+          <p class="work-id od-nowrap">Bug 1042</p>
+          <p class="work-name">Login redirect drops the return URL</p>
+        </div>
+        <div class="who">
+          <div class="avatar riley" aria-hidden="true">RC</div>
+          <div class="who-meta">
+            <p class="name">Riley Chen</p>
+            <p class="time od-nowrap">Dec 7, 2026, 3:42 PM CST</p>
+          </div>
+        </div>
+        <p class="snippet">The redirect drops the return URL when the login form posts. Keep it on the query string through the...</p>
+        <a href="https://dev.azure.com/example/Platform/_git/api/pullrequest/1842?discussionId=12" target="_blank" rel="noopener noreferrer">Open this comment in Azure DevOps</a>
+      </article>
+
+      <article class="card" id="card-c2" tabindex="0" data-dialog="dlg-c2">
+        <div class="facts">
+          <p class="factline">
+            <span class="pair"><strong>PR</strong> 1904</span>
+            <span class="pair"><strong>Thread</strong> 4</span>
+          </p>
+          <p class="factline">
+            <span class="pair"><strong>Project</strong> MyBoard</span>
+          </p>
+        </div>
+        <h2 class="title">Show the draft on the review card</h2>
+        <div class="work work-empty">
+          <p class="work-label">Work</p>
+          <p class="work-name">No linked work items</p>
+        </div>
+        <div class="who">
+          <div class="avatar jordan" aria-hidden="true">JH</div>
+          <div class="who-meta">
+            <p class="name">Jordan Hale</p>
+            <p class="time od-nowrap">Dec 6, 2026, 11:18 AM CST</p>
+          </div>
+        </div>
+        <p class="snippet">Show Draft on the card when the pull request is still a draft.</p>
+        <a href="https://dev.azure.com/example/MyBoard/_git/MyBoard/pullrequest/1904?discussionId=4" target="_blank" rel="noopener noreferrer">Open this comment in Azure DevOps</a>
+      </article>
+    </div>
+
+    <div class="board" role="tabpanel" id="panel-approved" aria-labelledby="tab-approved" hidden>
+      <a class="card" href="https://dev.azure.com/example/Platform/_git/api/pullrequest/1766" target="_blank" rel="noopener noreferrer">
+        <div class="facts">
+          <p class="factline">
+            <span class="pair"><strong>PR</strong> 1766</span>
+          </p>
+          <p class="factline">
+            <span class="pair"><strong>Project</strong> Platform</span>
+            <span class="pair"><strong>Repository</strong> api</span>
+          </p>
+        </div>
+        <h2 class="title">Preserve the return URL after sign-in</h2>
+        <div class="work">
+          <p class="work-label">Work</p>
+          <p class="work-id od-nowrap">Bug 1042</p>
+          <p class="work-name">Login redirect drops the return URL</p>
+        </div>
+        <p class="go">Open this pull request in Azure DevOps</p>
+      </a>
+
+      <a class="card" href="https://dev.azure.com/example/MyBoard/_git/MyBoard/pullrequest/1888" target="_blank" rel="noopener noreferrer">
+        <div class="facts">
+          <p class="factline">
+            <span class="pair"><strong>PR</strong> 1888</span>
+          </p>
+          <p class="factline">
+            <span class="pair"><strong>Project</strong> MyBoard</span>
+          </p>
+        </div>
+        <h2 class="title">Store a draft reply with the thread</h2>
+        <div class="work">
+          <p class="work-label">Work</p>
+          <p class="work-id od-nowrap">User Story 1108</p>
+          <p class="work-name">Save a draft reply</p>
+        </div>
+        <p class="go">Open this pull request in Azure DevOps</p>
+      </a>
+    </div>
+
+    <div class="board" role="tabpanel" id="panel-review" aria-labelledby="tab-review" hidden>
+      <a class="card" href="https://dev.azure.com/example/Platform/_git/api/pullrequest/1915" target="_blank" rel="noopener noreferrer">
+        <div class="facts">
+          <p class="factline">
+            <span class="pair"><strong>PR</strong> 1915</span>
+            <span class="draft">Draft</span>
+          </p>
+          <p class="factline">
+            <span class="pair"><strong>Project</strong> Platform</span>
+            <span class="pair"><strong>Repository</strong> api</span>
+          </p>
+        </div>
+        <h2 class="title">Redirect back after login</h2>
+        <div class="work">
+          <p class="work-label">Work</p>
+          <p class="work-id od-nowrap">Bug 1042</p>
+          <p class="work-name">Login redirect drops the return URL</p>
+        </div>
+        <p class="go">Open this pull request in Azure DevOps</p>
+      </a>
+
+      <a class="card" href="https://dev.azure.com/example/MyBoard/_git/MyBoard/pullrequest/1891" target="_blank" rel="noopener noreferrer">
+        <div class="facts">
+          <p class="factline">
+            <span class="pair"><strong>PR</strong> 1891</span>
+          </p>
+          <p class="factline">
+            <span class="pair"><strong>Project</strong> MyBoard</span>
+          </p>
+        </div>
+        <h2 class="title">Let reviewers save a draft reply</h2>
+        <div class="work">
+          <p class="work-label">Work</p>
+          <p class="work-id od-nowrap">User Story 1108</p>
+          <p class="work-name">Save a draft reply</p>
+        </div>
+        <p class="go">Open this pull request in Azure DevOps</p>
+      </a>
+    </div>
+
+    <div class="board" role="tabpanel" id="panel-replies" aria-labelledby="tab-replies" hidden>
+      <article class="card" id="card-r1" tabindex="0" data-dialog="dlg-r1">
+        <div class="facts">
+          <p class="factline">
+            <span class="pair"><strong>PR</strong> 1842</span>
+            <span class="pair"><strong>Thread</strong> 12</span>
+          </p>
+          <p class="factline">
+            <span class="pair"><strong>Project</strong> Platform</span>
+            <span class="pair"><strong>Repository</strong> api</span>
+          </p>
+        </div>
+        <h2 class="title">Keep the return URL through the login redirect</h2>
+        <div class="work">
+          <p class="work-label">Work</p>
+          <p class="work-id od-nowrap">Bug 1042</p>
+          <p class="work-name">Login redirect drops the return URL</p>
+        </div>
+        <div class="who">
+          <div class="avatar riley" aria-hidden="true">RC</div>
+          <div class="who-meta">
+            <p class="name">Riley Chen</p>
+            <p class="time od-nowrap">Dec 7, 2026, 4:05 PM CST</p>
+          </div>
+        </div>
+        <p class="snippet">Agreed. I will keep returnUrl on the query string through the login post, and I will stop sending a ...</p>
+        <a href="https://dev.azure.com/example/Platform/_git/api/pullrequest/1842?discussionId=12" target="_blank" rel="noopener noreferrer">Open this comment in Azure DevOps</a>
+      </article>
+
+      <article class="card" id="card-r2" tabindex="0" data-dialog="dlg-r2">
+        <div class="facts">
+          <p class="factline">
+            <span class="pair"><strong>PR</strong> 1904</span>
+            <span class="pair"><strong>Thread</strong> 4</span>
+          </p>
+          <p class="factline">
+            <span class="pair"><strong>Project</strong> MyBoard</span>
+          </p>
+        </div>
+        <h2 class="title">Show the draft on the review card</h2>
+        <div class="work work-empty">
+          <p class="work-label">Work</p>
+          <p class="work-name">No linked work items</p>
+        </div>
+        <div class="who">
+          <div class="avatar jordan" aria-hidden="true">JH</div>
+          <div class="who-meta">
+            <p class="name">Jordan Hale</p>
+            <p class="time od-nowrap">Dec 6, 2026, 1:26 PM CST</p>
+          </div>
+        </div>
+        <p class="snippet">I will add the Draft label next to the title.</p>
+        <a href="https://dev.azure.com/example/MyBoard/_git/MyBoard/pullrequest/1904?discussionId=4" target="_blank" rel="noopener noreferrer">Open this comment in Azure DevOps</a>
+      </article>
+    </div>
+  </main>
+
+  <dialog class="modal" id="dlg-c1" aria-labelledby="dlg-c1-title">
+    <div class="modal-body od-stack">
+      <div class="od-row">
+        <h2 class="title od-fill" id="dlg-c1-title" tabindex="-1">Thread 12 on PR 1842</h2>
+        <button type="button" class="close od-touch od-fixed" data-close>Close</button>
+      </div>
+      <div class="od-row-top person">
+        <div class="avatar riley" aria-hidden="true">RC</div>
+        <div class="od-field tight od-fill">
+          <p class="name">Riley Chen</p>
+          <p class="time od-nowrap">Dec 7, 2026, 3:42 PM CST</p>
+        </div>
+      </div>
+      <p class="comment-text">The redirect drops the return URL when the login form posts. Keep it on the query string through the round trip, and do not replace it with the home page.</p>
+      <p class="path">src/auth/readReturnUrl.ts</p>
+      <p class="note">Commented lines are highlighted.</p>
+      <pre class="code"><code><span>  const params = new URLSearchParams(search);</span><span>  const returnUrl = params.get("returnUrl");</span><span>  if (!returnUrl) {</span><span class="hit">    return "/home";</span><span>  }</span><span>  return returnUrl;</span><span>}</span></code></pre>
+      <a href="https://dev.azure.com/example/Platform/_git/api/pullrequest/1842?discussionId=12" target="_blank" rel="noopener noreferrer">Open this comment in Azure DevOps</a>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="dlg-c2" aria-labelledby="dlg-c2-title">
+    <div class="modal-body od-stack">
+      <div class="od-row">
+        <h2 class="title od-fill" id="dlg-c2-title" tabindex="-1">Thread 4 on PR 1904</h2>
+        <button type="button" class="close od-touch od-fixed" data-close>Close</button>
+      </div>
+      <div class="od-row-top person">
+        <div class="avatar jordan" aria-hidden="true">JH</div>
+        <div class="od-field tight od-fill">
+          <p class="name">Jordan Hale</p>
+          <p class="time od-nowrap">Dec 6, 2026, 11:18 AM CST</p>
+        </div>
+      </div>
+      <p class="comment-text">Show Draft on the card when the pull request is still a draft.</p>
+      <p class="path">src/board/reviewCard.ts</p>
+      <p class="note">Commented lines are highlighted.</p>
+      <pre class="code"><code><span>  const title = pr.title;</span><span>  const status = pr.status;</span><span>  if (pr.isDraft) {</span><span class="hit">    return title;</span><span>  }</span><span>  return title;</span><span>}</span></code></pre>
+      <a href="https://dev.azure.com/example/MyBoard/_git/MyBoard/pullrequest/1904?discussionId=4" target="_blank" rel="noopener noreferrer">Open this comment in Azure DevOps</a>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="dlg-r1" aria-labelledby="dlg-r1-title">
+    <div class="modal-body od-stack">
+      <div class="od-row">
+        <h2 class="title od-fill" id="dlg-r1-title" tabindex="-1">Thread 12 on PR 1842</h2>
+        <button type="button" class="close od-touch od-fixed" data-close>Close</button>
+      </div>
+      <p class="path">src/auth/readReturnUrl.ts</p>
+      <p class="note">Commented lines are highlighted.</p>
+      <pre class="code"><code><span>  const params = new URLSearchParams(search);</span><span>  const returnUrl = params.get("returnUrl");</span><span>  if (!returnUrl) {</span><span class="hit">    return "/home";</span><span>  }</span><span>  return returnUrl;</span><span>}</span></code></pre>
+      <div class="od-row-top person">
+        <div class="avatar casey" aria-hidden="true">CN</div>
+        <div class="od-field tight od-fill">
+          <p class="name">Casey Nguyen</p>
+          <p class="time od-nowrap">Dec 7, 2026, 2:51 PM CST</p>
+        </div>
+      </div>
+      <p class="comment-text">Can we keep returnUrl on the query string instead of sending people to /home?</p>
+      <div class="od-row-top person">
+        <div class="avatar riley" aria-hidden="true">RC</div>
+        <div class="od-field tight od-fill">
+          <p class="name">Riley Chen</p>
+          <p class="time od-nowrap">Dec 7, 2026, 4:05 PM CST</p>
+        </div>
+      </div>
+      <p class="comment-text">Agreed. I will keep returnUrl on the query string through the login post, and I will stop sending a successful sign-in to /home.</p>
+      <a href="https://dev.azure.com/example/Platform/_git/api/pullrequest/1842?discussionId=12" target="_blank" rel="noopener noreferrer">Open this comment in Azure DevOps</a>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="dlg-r2" aria-labelledby="dlg-r2-title">
+    <div class="modal-body od-stack">
+      <div class="od-row">
+        <h2 class="title od-fill" id="dlg-r2-title" tabindex="-1">Thread 4 on PR 1904</h2>
+        <button type="button" class="close od-touch od-fixed" data-close>Close</button>
+      </div>
+      <p class="path">src/board/reviewCard.ts</p>
+      <p class="note">Commented lines are highlighted.</p>
+      <pre class="code"><code><span>  const title = pr.title;</span><span>  const status = pr.status;</span><span>  if (pr.isDraft) {</span><span class="hit">    return title;</span><span>  }</span><span>  return title;</span><span>}</span></code></pre>
+      <div class="od-row-top person">
+        <div class="avatar casey" aria-hidden="true">CN</div>
+        <div class="od-field tight od-fill">
+          <p class="name">Casey Nguyen</p>
+          <p class="time od-nowrap">Dec 6, 2026, 12:14 PM CST</p>
+        </div>
+      </div>
+      <p class="comment-text">Please show the word Draft on this card while the pull request is still a draft.</p>
+      <div class="od-row-top person">
+        <div class="avatar jordan" aria-hidden="true">JH</div>
+        <div class="od-field tight od-fill">
+          <p class="name">Jordan Hale</p>
+          <p class="time od-nowrap">Dec 6, 2026, 1:26 PM CST</p>
+        </div>
+      </div>
+      <p class="comment-text">I will add the Draft label next to the title.</p>
+      <a href="https://dev.azure.com/example/MyBoard/_git/MyBoard/pullrequest/1904?discussionId=4" target="_blank" rel="noopener noreferrer">Open this comment in Azure DevOps</a>
+    </div>
+  </dialog>
+
+  <script>
+    (function () {
+      var tabs = document.querySelectorAll('[role="tab"]');
+      var tablist = document.querySelector('[role="tablist"]');
+      var refresh = document.getElementById('refresh');
+      var busy = false;
+      var lastOpener = null;
+
+      function selectTab(tab) {
+        tabs.forEach(function (item) {
+          var selected = item === tab;
+          item.setAttribute('aria-selected', selected ? 'true' : 'false');
+          item.tabIndex = selected ? 0 : -1;
+          var panel = document.getElementById(item.getAttribute('aria-controls'));
+          if (!panel) return;
+          if (selected) panel.removeAttribute('hidden');
+          else panel.setAttribute('hidden', '');
+        });
+      }
+
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          selectTab(tab);
+        });
+      });
+
+      if (tablist) {
+        tablist.addEventListener('keydown', function (event) {
+          var current = document.activeElement;
+          if (!current || current.getAttribute('role') !== 'tab') return;
+          var list = Array.prototype.slice.call(tabs);
+          var index = list.indexOf(current);
+          if (index < 0) return;
+          var next = index;
+          if (event.key === 'ArrowRight') next = (index + 1) % list.length;
+          else if (event.key === 'ArrowLeft') next = (index - 1 + list.length) % list.length;
+          else if (event.key === 'Home') next = 0;
+          else if (event.key === 'End') next = list.length - 1;
+          else return;
+          event.preventDefault();
+          selectTab(list[next]);
+          list[next].focus();
+        });
+      }
+
+      if (refresh) {
+        refresh.addEventListener('click', function () {
+          if (busy) return;
+          busy = true;
+          refresh.setAttribute('aria-busy', 'true');
+          refresh.textContent = 'Refreshing';
+          window.setTimeout(function () {
+            busy = false;
+            refresh.removeAttribute('aria-busy');
+            refresh.textContent = 'Refresh';
+          }, 700);
+        });
+      }
+
+      function openDialog(card) {
+        var dialog = document.getElementById(card.getAttribute('data-dialog'));
+        if (!dialog || typeof dialog.showModal !== 'function') return;
+        lastOpener = card;
+        if (!dialog.open) dialog.showModal();
+        var heading = dialog.querySelector('h2');
+        if (heading) heading.focus();
+      }
+
+      document.querySelectorAll('.card[data-dialog]').forEach(function (card) {
+        card.addEventListener('click', function (event) {
+          if (event.target.closest('a')) return;
+          openDialog(card);
+        });
+        card.addEventListener('keydown', function (event) {
+          if (event.target.closest('a')) return;
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          openDialog(card);
+        });
+      });
+
+      document.querySelectorAll('dialog.modal').forEach(function (dialog) {
+        dialog.addEventListener('click', function (event) {
+          if (event.target === dialog) dialog.close();
+        });
+        dialog.addEventListener('close', function () {
+          if (lastOpener && typeof lastOpener.focus === 'function') lastOpener.focus();
+        });
+        var closeButton = dialog.querySelector('[data-close]');
+        if (closeButton) {
+          closeButton.addEventListener('click', function () {
+            dialog.close();
+          });
+        }
+      });
+    }());
+  </script>
+</body>
+</html>

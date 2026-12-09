@@ -1,0 +1,9 @@
+# Tasks
+
+## 1. Token owner on the list payload
+
+- [x] 1.1 Change `listTeam` so a successful value is `{ teammates, me, rosterError?, identityError? }`. `teammates` stays the sqlite rows. `me` comes from the existing `connectionData` read: id, display name (`displayName`, then `providerDisplayName`, then `customDisplayName`), and the identity image URL through the avatar proxy. Do not insert `me` into `data/team.sqlite`. A roster-file failure sets `rosterError`, leaves `teammates` empty, and still returns `me` when the identity read succeeded. A `connectionData` failure sets `identityError` and leaves `me` null. A missing token stays the existing not-ok result. `add` and `remove` still return the teammate array and still refuse the current user's id. Verify the roster tests: the current user is absent from sqlite after add, `me` is present on a successful list, and a roster-file failure can still include `me`.
+
+## 2. Panel copy and the Me row
+
+- [x] 2.1 Delete "Your pull requests are always included." Make "Manage your team" the first panel content and set it `font-weight: bold`. Remove the visible "Search people" text, set the input's accessible name to "Search people", and put an inline search icon inside the field. Hide the token owner from search results. After the saved teammates, render `me` last with the same name and avatar treatment, the thin grey note "You are always included on your own team." inside that row, and a disabled button labeled "Me" that does not remove anyone. An empty display name shows "Me" as the row name. Verify `settings-panel.spec.ts`: the deleted sentence is absent, the bold heading is first, the searchbox name is "Search people" without that visible text, a saved teammate precedes the token owner, the Me button is disabled, the note is inside that row, and a search hit for the token owner is not listed.

@@ -1,0 +1,57 @@
+# Design
+
+## Context
+
+See proposal.md for why this board exists. The repository has OpenSpec and no application. The architecture baseline is an OpenSpec/SolidJS template and that template's `constitution.md`: feature slices, one pure module, a single server boundary, kebab-case files, and `*.spec.ts` next to the source. This project serves as a template of the same template it was made with, you could say... ahem. Moving on. This design keeps that shape and drops everything the proposal excludes.
+
+Behavior for the four tabs is in the delta specs. This document does not restate those rules.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- A project constitution and `AGENTS.md` that match this smaller app, so later work does not copy Supabase, CI, or a deploy target back in.
+- One local TanStack Start app whose server reads Azure DevOps and whose client only renders the result.
+- Inclusion, snippet, Central Time, and code-window behavior live in a pure module with no network imports.
+- The access token never appears in a client payload, a log line, or an error string.
+
+**Non-Goals:**
+
+- A database, cache on disk, sign-in UI, or a second user.
+- oRPC, OpenAPI, MCP, ag-Grid, ag-Charts, TanStack Form, Kobalte, PWA, Capacitor, Playwright, GitHub Actions, Vercel, or any other host config.
+- Writing to Azure DevOps.
+- Expanding group membership to decide who is a reviewer. The specs already limit that to a direct reviewer entry.
+
+## Decisions
+
+- **Constitution first.** `constitution.md` is the source of truth, adapted from automacro, and `AGENTS.md` points at it. The file states the stack below, vertical slices, the pure board module, server functions as the only application boundary, Zod at the network edge, errors as values, kebab-case `*.spec.ts` beside the source, pnpm only, and `/worktree-subagents` for writing code. It forbids a second API style, domain logic in the client, `npm` and `yarn`, a `tests/` dump, Supabase, Drizzle, SQLite, a hosted deploy, and CI. It replaces automacro's multi-user zero-trust section with one rule: the browser is untrusted with the token, and the server is read-only toward Azure DevOps. Verification is Vitest plus the Solid testing library, then `pnpm lint` and `pnpm typecheck`. No Playwright and no CI job.
+- **TanStack Start, not a hand-rolled server.** Solid and Start are the template's full-stack pair, and server functions keep the token off the client. A static page plus a second process was the alternative. Rejected because the template already solved that split. Do not add the packages the template uses for other products.
+- **Nitro stays as the local server plugin only.** This Start version serves server functions through the Nitro Vite plugin, as the template's `vite.config.ts` does. Add that plugin. Do not add `vercel.json`, a deploy script, or a workflow. The constitution says Nitro is the local runtime, not a host.
+- **Server functions replace oRPC.** The template uses oRPC because several clients share one router. This app has one page. A server function in the board feature is the boundary. The client imports that function and does not import the Azure DevOps client. OpenAPI and MCP are not mounted.
+- **No database.** The board is a live query. SQLite was allowed as a ceiling and is not needed. Refresh replaces in-memory results. A failed refresh keeps the previous result in the client, per the board-shell spec.
+- **Pure module.** `src/modules/board-policy` takes a normalized pull-request list and the current user id and returns the four tab models. It also formats America/Chicago, builds the 100-character snippet, and slices a file to the commented range plus three lines of context, capping a highlighted range at 40 lines. It does not fetch. Feature code calls it. The client does not re-filter.
+- **Normalized model.** The Azure DevOps client maps JSON into pull requests with creator id, draft flag, status, project name, repository name, creation time, reviewers (`id`, `vote`, `isRequired`, `hasDeclined`), human comments in time order (`authorId`, name, optional image, `publishedAt`, text), thread id and status, optional file range, and work items (`id`, title, type). Reviewer entries are judged as they stand. Nested `votedFor` lists are not extra reviewers. Human comments are non-deleted `text` comments. Status strings `active`, `pending`, `fixed`, `wontFix`, `closed`, and `byDesign` map to those spec words. Fixed is the UI's Resolved.
+- **Fetch plan.** Organization is `example`. Auth is basic auth with an empty username and `CLAUDE_ADO_PAT`. The token is read from the server environment only and is never given a `VITE_` prefix. `connectionData` uses `api-version=7.1-preview.1`. Every other call uses `7.1`.
+  1. Phase one is `readPullRequests`. `GET https://dev.azure.com/example/_apis/connectionData?api-version=7.1-preview.1` for `authenticatedUser`. List projects, following `continuationToken`. For each project, list active pull requests with `searchCriteria.creatorId` and, separately, `searchCriteria.reviewerId`. Follow continuation. Dedupe by project, repository, and pull request id. For each remaining pull request, read linked work item ids and batch work item fields `System.Id`, `System.Title`, and `System.WorkItemType` with the work item URL's own project, because that project can differ from the Git project. This phase does not call the threads endpoint.
+  2. Phase two is `readThreads`. Load threads for the pull requests phase one returned, four at a time. It does not walk projects again.
+  3. Run up to four projects at a time during phase one. A project that fails is named in the result. Other projects are still returned.
+- **Code context is lazy.** Refresh does not download files. Opening a comment modal calls a server function with the pull request and thread. That function uses the thread's iteration context to pick the source-side commit, or `lastMergeSourceCommit` when the iteration context is missing, then `GET .../items` with `includeContent=true`. The policy module slices the text. Failure returns the comments with the spec's "code selection could not be loaded" outcome.
+- **Links.** Pull request: `https://dev.azure.com/example/{project}/_git/{repo}/pullrequest/{id}`. Thread: the same URL plus `?_a=files&discussionId={threadId}`. Both open with `target="_blank"` and `rel="noopener"`. Card activation on the comment tabs opens the modal. The thread link does not. Card activation on the pull-request tabs is that pull request link. There is no modal on those tabs.
+- **Avatars.** Comment author image URLs on Azure DevOps usually require authentication, so the browser must not request them directly. The server fetches the author's `imageUrl` or `_links.avatar.href` with the token and returns a same-origin image. When that fails, the card shows initials. The proxy response is image bytes only.
+- **Visual source.** `myboard-proto.html` in this change is the layout and chrome source. Match its structure, spacing, type scale, and colors. Behavior still comes from the specs. The file uses square corners, a native dialog, and these tokens: header `#3b5998`, canvas `#d8dfea`, card `#ffffff`, border `#bdc7d8`, text `#3e4654`, link `#3b5998`, tab `#e7ebf2`, code highlight `#fff3a0`, dimmer `rgba(0, 0, 0, 0.25)`. Body copy is 20px in the system sans (`-apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", sans-serif`). `IosevkaTermSlab Nerd Font Mono` (the iTerm Default profile font, also `IosevkaTermSlab NFM`) is used for the MyBoard wordmark at 36px bold, the Refresh control at 22px bold, the tabs, and the code block. Do not load a webfont. The column is `min(1120px, calc(100% - 32px))`. Cards use `repeat(auto-fit, minmax(min(100%, 440px), 1fr))`, 24px padding, and a header-blue border on hover. Refresh and Close are white buttons with a 4px bottom border and at least 48px of height. Facts are labeled pairs (`PR`, `Thread`, `Project`, `Repository`). Work items are a row: a Work label, the type and number, then the title, or "No linked work items". Comment cards are articles that open the dialog. The Azure DevOps link is underlined and reads "Open this comment in Azure DevOps". Comment cards show a three-line formatted preview, not the 100-character snippet. Pull-request cards are articles. Activating the card opens a new tab. The line "Open this pull request in Azure DevOps" is an inner link. A non-empty description is a three-line formatted preview under the title. An empty description adds no block. A draft shows a pale yellow Draft badge. The dialog is at most 720px wide, closes from Close or a click on the backdrop, and puts the file path and highlighted lines under the comment text. Avatars are 48px initials when no image is available. Below 768px the header padding tightens and the wordmark drops to 28px.
+- **Errors.** Server functions return a result value. Missing token: tell the user to set `CLAUDE_ADO_PAT` and restart, with no input. HTTP 401: say the token was rejected and that it needs Code (Read) and Work Items (Read) on example. Other failures name the project or the file. Tests use a fake token string and assert it is absent from every message and payload.
+- **Folders.** `src/features/board` owns the page, tabs, cards, modal, and the server functions. `src/modules/board-policy` is pure. `src/server/ado` owns HTTP, Zod, and the mapper. `src/routes` stays a thin index route. `src/routeTree.gen.ts` is generated and gitignored. `pnpm typecheck` generates it first.
+- **Scripts.** `pnpm dev` on port 3000, `pnpm lint`, `pnpm typecheck`, `pnpm test`. README says to export `CLAUDE_ADO_PAT` or put it in a gitignored `.env` without a `VITE_` prefix. `.env.example` names the variable and leaves it empty. No seed script.
+- **Tests follow the specs.** `board-policy.spec.ts` covers each inclusion scenario, snippet bounds, CST and CDT, and the code window. An ADO mapper spec feeds fixture JSON, including a system comment, a deleted reply, a group reviewer, and a work item URL in another project. `board-page.spec.ts` renders fixture tab models: tab order, the initial load and Refresh run the two phases rather than one loader call, switching tabs does not call the loader, comment cards open a light modal, pull-request cards expose a new-tab URL, empty and error states, and a missing-token message with no input. No test calls the network.
+
+## Risks / Trade-offs
+
+- [An org with many active pull requests makes Refresh slow] → Two filtered queries per project, a concurrency cap of four, and continuation tokens. The UI keeps the Refresh control busy until both phases return.
+- [A required-reviewer group vote can disagree with the website when the author is in the group] → The spec judges the reviewer entry Azure DevOps returns. Do not reimplement policy bypass rules.
+- [File text at the wrong commit highlights the wrong lines] → Prefer the thread's iteration context, fall back to `lastMergeSourceCommit`, and on failure show the comment without pretending the code loaded.
+- [Nitro is easy to mistake for a deploy target] → No host config and a constitution line that says the plugin is local only.
+- [A logged error object can contain the Authorization header] → Log the status and the project name. Do not log request headers or the response body when the status is 401.
+
+## Migration Plan
+
+Nothing to migrate. The app is new. Rollback is removing the application files, `constitution.md`, and `AGENTS.md`. OpenSpec history can stay.

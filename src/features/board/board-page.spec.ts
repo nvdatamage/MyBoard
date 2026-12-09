@@ -1,0 +1,1359 @@
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { BoardPage, boardTabs, tabReadyHoldMs } from "./board-page"
+import {
+  emptyTabMessage,
+  missingTokenMessage,
+  rejectedTokenMessage,
+  type CommentCard,
+  type PullRequestCard,
+  type Result,
+} from "~/modules/board-policy/board-policy"
+import { type PullRequestPhasePayload, type ThreadPhasePayload } from "./load-board"
+import type { BoardPayload } from "./load-board"
+
+const fakeToken = "fake-ado-token-DO-NOT-LEAK"
+
+const commentCard: CommentCard = {
+  key: "c1",
+  pullRequestId: 1842,
+  threadId: 12,
+  title: "Keep the return URL",
+  description: "",
+  project: "Beta",
+  repository: "api",
+  repositoryName: "api",
+  isDraft: false,
+  workItems: [],
+  adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/1842?_a=files&discussionId=12",
+  repositoryId: "repo-api",
+  threadStatus: "active",
+  creatorName: "Casey Nguyen",
+  comment: {
+    authorId: "riley",
+    authorName: "Riley Chen",
+    initials: "RC",
+    publishedAt: "3:30 PM CDT",
+    text: "Please keep returnUrl.",
+    snippet: "Please keep returnUrl.",
+  },
+  conversation: [
+    {
+      authorId: "riley",
+      authorName: "Riley Chen",
+      initials: "RC",
+      publishedAt: "3:30 PM CDT",
+      text: "Please keep returnUrl.",
+      snippet: "Please keep returnUrl.",
+    },
+  ],
+}
+
+const approvedCard: PullRequestCard = {
+  key: "p1",
+  pullRequestId: 1766,
+  title: "Preserve the return URL after sign-in",
+  description: "",
+  project: "Beta",
+  repositoryName: "api",
+  isDraft: false,
+  workItems: [],
+  adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/1766",
+  creatorId: "user-me",
+  creatorName: "Casey Nguyen",
+  createdByCurrentUser: true,
+}
+
+const teammateApprovedCard: PullRequestCard = {
+  key: "p-approved-team",
+  pullRequestId: 1768,
+  title: "Teammate approved",
+  description: "",
+  project: "Beta",
+  repositoryName: "api",
+  isDraft: false,
+  workItems: [],
+  adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/1768",
+  creatorId: "user-pat",
+  creatorName: "Pat Lee",
+  createdByCurrentUser: false,
+}
+
+const taggedCard: PullRequestCard = {
+  key: "p-tagged",
+  pullRequestId: 1915,
+  title: "Tagged outside",
+  description: "",
+  project: "Beta",
+  repositoryName: "api",
+  isDraft: false,
+  workItems: [],
+  adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/1915",
+  creatorId: "user-outside",
+  creatorName: "Riley Chen",
+  createdByCurrentUser: false,
+  author: {
+    name: "Riley Chen",
+    initials: "RC",
+  },
+}
+
+const replyCard: CommentCard = {
+  ...commentCard,
+  key: "r1",
+  pullRequestId: 2001,
+  title: "Will do.",
+}
+
+function commentWith(
+  key: string,
+  authorId: string,
+  authorName: string,
+  extra: Partial<CommentCard> = {},
+): CommentCard {
+  const comment = {
+    ...commentCard.comment,
+    ...extra.comment,
+    authorId,
+    authorName,
+  }
+  return {
+    ...commentCard,
+    ...extra,
+    key,
+    comment,
+    conversation: extra.conversation ?? [comment],
+  }
+}
+
+const mineOpenCard: PullRequestCard = {
+  key: "p-mine-open",
+  pullRequestId: 12,
+  title: "My open change",
+  description: "",
+  project: "Beta",
+  repositoryName: "api",
+  isDraft: false,
+  workItems: [],
+  adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/12",
+  creatorId: "user-me",
+  creatorName: "Casey Nguyen",
+  createdByCurrentUser: true,
+  author: {
+    name: "Casey Nguyen",
+    initials: "CN",
+  },
+}
+
+const teamCard: PullRequestCard = {
+  key: "p-team",
+  pullRequestId: 1910,
+  title: "Team change",
+  description: "See [docs](https://dev.azure.com/example)",
+  project: "Beta",
+  repositoryName: "api",
+  isDraft: true,
+  workItems: [],
+  adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/1910",
+  creatorId: "user-pat",
+  creatorName: "Pat Lee",
+  createdByCurrentUser: false,
+  author: {
+    name: "Pat Lee",
+    initials: "PL",
+    imageUrl: "/api/avatar?url=https%3A%2F%2Fexample.test%2Fpat.png",
+  },
+}
+
+const payload: BoardPayload = {
+  unanswered: [commentCard],
+  approved: [approvedCard],
+  replies: [],
+  team: [],
+  tagged: [],
+  errors: [],
+}
+
+function ok<T>(value: T): Result<T> {
+  return { ok: true, value }
+}
+
+function comments(count: number): CommentCard[] {
+  return Array.from({ length: count }, (_, index) => ({
+    ...commentCard,
+    key: `c${index}`,
+    pullRequestId: 1842 + index,
+  }))
+}
+
+function tabNotch(name: string) {
+  return screen.getByRole("tab", { name }).querySelector(".tab-count")
+}
+
+function phaseOne(board: BoardPayload, failedProjects: string[] = []): Result<PullRequestPhasePayload> {
+  return ok({
+    approved: board.approved,
+    team: board.team,
+    tagged: board.tagged,
+    errors: board.errors,
+    userId: "user-me",
+    pullRequests: [],
+    failedProjects,
+  })
+}
+
+function phaseTwo(board: BoardPayload): Result<ThreadPhasePayload> {
+  return ok({
+    unanswered: board.unanswered,
+    replies: board.replies,
+    errors: board.errors,
+  })
+}
+
+function loaders(board: BoardPayload | (() => BoardPayload)) {
+  const current = () => (typeof board === "function" ? board() : board)
+  return {
+    loadPullRequests: async () => phaseOne(current()),
+    loadThreads: async () => phaseTwo(current()),
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((next) => {
+    resolve = next
+  })
+  return { promise, resolve: (value: T) => resolve(value) }
+}
+
+async function waitIdle() {
+  vi.useFakeTimers()
+  await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+  vi.useRealTimers()
+}
+
+describe("board page", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("shows the tab order from the board-shell spec", async () => {
+    render(() => BoardPage(loaders(payload)))
+    const tabs = await screen.findAllByRole("tab")
+    expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
+      "Approved PRs",
+      "Open PRs",
+      "Comments on my PRs",
+      "Replies to my reviews",
+    ])
+    expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull()
+    expect(screen.queryByRole("tab", { name: "Needs my review" })).toBeNull()
+    expect(screen.queryByRole("tab", { name: "Team PRs" })).toBeNull()
+    expect(screen.queryByRole("tab", { name: "Replies to my comments" })).toBeNull()
+    expect(tabs[0]?.getAttribute("aria-selected")).toBe("true")
+    await waitIdle()
+    expect(screen.queryByRole("checkbox", { name: "Group by pull request" })).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect(screen.getByRole("checkbox", { name: "Group by pull request" })).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Replies to my reviews" }))
+    expect(screen.getByRole("checkbox", { name: "Group by pull request" })).toBeTruthy()
+  })
+
+  it("puts the refresh icon after the tabs and keeps the Settings gear in the header", async () => {
+    render(() => BoardPage(loaders(payload)))
+    const header = document.querySelector("header")
+    const gear = screen.getByRole("button", { name: "Settings" })
+    const refresh = screen.getByRole("button", { name: /refresh/i })
+    expect(header?.contains(gear)).toBe(true)
+    expect(header?.contains(refresh)).toBe(false)
+    expect(header?.textContent).not.toMatch(/Refresh/)
+    const tablist = screen.getByRole("tablist")
+    expect(tablist.classList.contains("od-fill")).toBe(false)
+    expect(tablist.nextElementSibling).toBe(refresh)
+    expect(refresh.querySelector("svg")).toBeTruthy()
+    expect(refresh.textContent?.trim()).toBe("")
+    expect(gear.querySelector("svg")).toBeTruthy()
+    expect(gear.querySelector(".tab-count")).toBeNull()
+    await waitIdle()
+    expect(screen.getByRole("button", { name: "Refresh" }).getAttribute("aria-busy")).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    fireEvent.click(gear)
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
+    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("closes Settings from a click on the dialog and keeps Open PRs selected", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    const dialog = screen.getByRole("dialog", { name: "Settings" })
+    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    fireEvent.click(dialog)
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
+    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("closes Settings on Escape and keeps Open PRs selected", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    const dialog = screen.getByRole("dialog", { name: "Settings" })
+    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    fireEvent.keyDown(dialog, { key: "Escape" })
+    if (screen.queryByRole("dialog", { name: "Settings" })) dialog.close()
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
+    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("adds tab-loading only while a tab status is loading", async () => {
+    const first = deferred<Result<PullRequestPhasePayload>>()
+    const second = deferred<Result<ThreadPhasePayload>>()
+    render(() =>
+      BoardPage({
+        loadPullRequests: () => first.promise,
+        loadThreads: () => second.promise,
+      }),
+    )
+    expect(screen.getByRole("tab", { name: "Comments on my PRs" }).classList.contains("tab-loading")).toBe(true)
+    first.resolve(phaseOne(payload))
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-ready")).toBeTruthy(),
+    )
+    expect(screen.getByRole("tab", { name: "Comments on my PRs" }).classList.contains("tab-loading")).toBe(true)
+    expect(screen.getByRole("tab", { name: "Replies to my reviews" }).classList.contains("tab-loading")).toBe(true)
+    expect(screen.getByRole("tab", { name: "Approved PRs" }).classList.contains("tab-loading")).toBe(false)
+    expect(screen.getByRole("tab", { name: "Open PRs" }).classList.contains("tab-loading")).toBe(false)
+  })
+
+  it("shows a loading mark on all four card tabs before the first load finishes", () => {
+    const first = deferred<Result<PullRequestPhasePayload>>()
+    render(() =>
+      BoardPage({
+        loadPullRequests: () => first.promise,
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    expect(screen.getByRole("button", { name: "Refreshing" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Refreshing" }).getAttribute("aria-busy")).toBe("true")
+    for (const tab of boardTabs) {
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-loading")).toBeTruthy()
+    }
+    expect(screen.queryByText(emptyTabMessage)).toBeNull()
+  })
+
+  it("keeps the loading mark on Approved when the selection moves during its refresh", async () => {
+    const refreshPulls = deferred<Result<PullRequestPhasePayload>>()
+    render(() =>
+      BoardPage({
+        loadPullRequests: (scope) => (scope === "team" ? refreshPulls.promise : Promise.resolve(phaseOne(payload))),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    const refreshing = screen.getByRole("button", { name: "Refreshing" })
+    expect(refreshing.hasAttribute("disabled")).toBe(true)
+    expect(refreshing.getAttribute("aria-busy")).toBe("true")
+    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-loading")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-loading")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Open PRs" }).querySelector(".tab-count-loading")).toBeNull()
+    for (const tab of boardTabs) {
+      if (tab.id === "approved") continue
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-loading")).toBeNull()
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-ready")).toBeNull()
+    }
+  })
+
+  it("shows 3 in the selected tab corner and 0 in an empty unselected tab", async () => {
+    render(() =>
+      BoardPage(
+        loaders({
+          unanswered: comments(3),
+          approved: [],
+          replies: [],
+          team: [],
+          tagged: [],
+          errors: [],
+        }),
+      ),
+    )
+    await waitIdle()
+    expect(screen.getByRole("tab", { name: "Approved PRs" }).getAttribute("aria-selected")).toBe("true")
+    expect(tabNotch("Approved PRs")?.textContent).toBe("0")
+    expect(tabNotch("Open PRs")?.textContent).toBe("0")
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("3")
+    expect(screen.getByRole("tab", { name: "Comments on my PRs" }).getAttribute("aria-selected")).toBe("true")
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.textContent).toContain(emptyTabMessage)
+  })
+
+  it("updates the corner when a tab list grows", async () => {
+    let calls = 0
+    let team: PullRequestCard[] = []
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => {
+          calls += 1
+          team = calls === 1 ? [] : [teamCard, { ...teamCard, key: "p2", pullRequestId: 1911 }]
+          return phaseOne({
+            unanswered: [],
+            approved: [],
+            replies: [],
+            team,
+            tagged: [],
+            errors: [],
+          })
+        },
+        loadThreads: async () =>
+          phaseTwo({ unanswered: [], approved: [], replies: [], team, tagged: [], errors: [] }),
+      }),
+    )
+    await waitIdle()
+    expect(tabNotch("Open PRs")?.textContent).toBe("0")
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("0")
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitFor(() => expect(tabNotch("Open PRs")?.textContent).toBe("2"), {
+      timeout: tabReadyHoldMs + 1000,
+    })
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("0")
+  })
+
+  it("shows pull-request tabs ready before threads on the first load and stays blank until then", async () => {
+    const first = deferred<Result<PullRequestPhasePayload>>()
+    const second = deferred<Result<ThreadPhasePayload>>()
+    render(() =>
+      BoardPage({
+        loadPullRequests: () => first.promise,
+        loadThreads: () => second.promise,
+      }),
+    )
+    expect(screen.queryByText(emptyTabMessage)).toBeNull()
+    expect(screen.queryByText("Keep the return URL")).toBeNull()
+    for (const tab of boardTabs) {
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-loading")).toBeTruthy()
+    }
+    first.resolve(
+      phaseOne({
+        unanswered: [],
+        approved: [{ ...approvedCard, title: "New approved" }],
+        replies: [],
+        team: [teamCard],
+        tagged: [],
+        errors: [],
+      }),
+    )
+    await waitFor(() => expect(screen.getByText("New approved")).toBeTruthy())
+    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-ready")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Open PRs" }).querySelector(".tab-count-ready")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-loading")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Replies to my reviews" }).querySelector(".tab-count-loading")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(screen.getByText("Team change")).toBeTruthy()
+    second.resolve(
+      phaseTwo({
+        unanswered: [{ ...commentCard, title: "New comment" }],
+        approved: [],
+        replies: [replyCard],
+        team: [],
+        tagged: [],
+        errors: [],
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-ready")).toBeTruthy(),
+    )
+    expect(screen.getByRole("tab", { name: "Replies to my reviews" }).querySelector(".tab-count-ready")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-ready")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Open PRs" }).querySelector(".tab-count-ready")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(screen.getByText("Team change")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    expect(screen.getByText("New approved")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect(screen.getByText("New comment")).toBeTruthy()
+    expect(screen.queryByText("Keep the return URL")).toBeNull()
+  })
+
+  it("keeps all four checks until the hold ends, then returns to Refresh", async () => {
+    vi.useFakeTimers()
+    const first = deferred<Result<PullRequestPhasePayload>>()
+    const second = deferred<Result<ThreadPhasePayload>>()
+    render(() =>
+      BoardPage({
+        loadPullRequests: () => first.promise,
+        loadThreads: () => second.promise,
+      }),
+    )
+    first.resolve(
+      ok({
+        approved: [approvedCard],
+        team: [],
+        tagged: [],
+        errors: ["Could not read project Alpha."],
+        userId: "user-me",
+        pullRequests: [],
+        failedProjects: ["Alpha"],
+      }),
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-ready")).toBeTruthy())
+    expect(document.querySelector(".banner")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText("Could not read project Alpha.")).toBeTruthy()
+    second.resolve(
+      ok({
+        unanswered: [commentCard],
+        replies: [replyCard],
+        errors: ["Could not read project Alpha."],
+      }),
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-ready")).toBeTruthy())
+    for (const tab of boardTabs) {
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-ready")).toBeTruthy()
+    }
+    expect(screen.getByRole("button", { name: "Refreshing" })).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+    expect(screen.getByRole("button", { name: "Refresh" }).getAttribute("aria-busy")).toBeNull()
+    for (const tab of boardTabs) {
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-loading")).toBeNull()
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-ready")).toBeNull()
+    }
+    expect(screen.getByText("Could not read project Alpha.")).toBeTruthy()
+  })
+
+  it("marks Refresh busy while loading", async () => {
+    const first = deferred<Result<PullRequestPhasePayload>>()
+    render(() =>
+      BoardPage({
+        loadPullRequests: () => first.promise,
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    const refresh = screen.getByRole("button", { name: /refresh/i })
+    expect(refresh.getAttribute("aria-busy")).toBe("true")
+    first.resolve(phaseOne(payload))
+    await waitIdle()
+  })
+
+  it("refreshes Approved without threads and leaves the Comments cards and count", async () => {
+    let threads = 0
+    const scopes: Array<string | undefined> = []
+    render(() =>
+      BoardPage({
+        loadPullRequests: async (scope) => {
+          scopes.push(scope)
+          if (scope === "team") {
+            return phaseOne({
+              ...payload,
+              approved: [{ ...approvedCard, title: "New approved" }],
+              unanswered: comments(4),
+            })
+          }
+          return phaseOne(payload)
+        },
+        loadThreads: async () => {
+          threads += 1
+          return phaseTwo(payload)
+        },
+      }),
+    )
+    await waitIdle()
+    expect(threads).toBe(1)
+    expect(scopes).toEqual(["full"])
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-loading")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-loading")).toBeNull()
+    await waitFor(() => expect(screen.getByText("New approved")).toBeTruthy())
+    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-ready")).toBeTruthy()
+    expect(threads).toBe(1)
+    expect(scopes.at(-1)).toBe("team")
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
+    expect(screen.getByText(commentCard.title)).toBeTruthy()
+    for (const tab of boardTabs) {
+      if (tab.id === "approved") continue
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-ready")).toBeNull()
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-loading")).toBeNull()
+    }
+  })
+
+  it("leaves Approved unchanged when a Comments refresh fails", async () => {
+    let created = false
+    render(() =>
+      BoardPage({
+        loadPullRequests: async (scope) => {
+          if (scope === "created") {
+            created = true
+            return phaseOne({
+              ...payload,
+              approved: [{ ...approvedCard, title: "Should not appear" }],
+              unanswered: [],
+              team: [teamCard],
+            })
+          }
+          return phaseOne(payload)
+        },
+        loadThreads: async () => (created ? { ok: false, message: "Could not read Azure DevOps." } : phaseTwo(payload)),
+      }),
+    )
+    await waitIdle()
+    expect(tabNotch("Approved PRs")?.textContent).toBe("1")
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText("Could not read Azure DevOps.")).toBeTruthy()
+    expect(document.querySelector(".banner")).toBeNull()
+    expect(screen.getByText(commentCard.title)).toBeTruthy()
+    expect(screen.queryByText("Should not appear")).toBeNull()
+    expect(screen.queryByText(teamCard.title)).toBeNull()
+    expect(tabNotch("Approved PRs")?.textContent).toBe("1")
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
+    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-loading")).toBeNull()
+    expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-loading")).toBeNull()
+    expect(screen.getByRole("button", { name: "Refresh" }).getAttribute("aria-busy")).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+  })
+
+  it("passes created, team, and replies for the tab captured at the click", async () => {
+    vi.useFakeTimers()
+    const scopes: Array<string | undefined> = []
+    let threads = 0
+    render(() =>
+      BoardPage({
+        loadPullRequests: async (scope) => {
+          scopes.push(scope)
+          return phaseOne(payload)
+        },
+        loadThreads: async () => {
+          threads += 1
+          return phaseTwo(payload)
+        },
+      }),
+    )
+    await waitFor(() => expect(scopes).toEqual(["full"]))
+    await waitFor(() => expect(threads).toBe(1))
+    await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy()
+
+    async function refresh(name: string, scope: string, readsThreads: boolean) {
+      fireEvent.click(screen.getByRole("tab", { name }))
+      const before = threads
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+      await waitFor(() => expect(scopes.at(-1)).toBe(scope))
+      expect(threads).toBe(before + (readsThreads ? 1 : 0))
+      await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+      expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy()
+    }
+
+    await refresh("Comments on my PRs", "created", true)
+    await refresh("Open PRs", "team", false)
+    await refresh("Replies to my reviews", "replies", true)
+    await refresh("Approved PRs", "team", false)
+  })
+
+  it("does not reload when switching tabs", async () => {
+    let calls = 0
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => {
+          calls += 1
+          return phaseOne(payload)
+        },
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await screen.findByText("Preserve the return URL after sign-in")
+    expect(calls).toBe(1)
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect(screen.getByText("Keep the return URL")).toBeTruthy()
+    expect(calls).toBe(1)
+  })
+
+  it("keeps the last result after a failed refresh", async () => {
+    let calls = 0
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => {
+          calls += 1
+          if (calls === 1) return phaseOne(payload)
+          return { ok: false, message: "Could not read Azure DevOps." }
+        },
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText("Could not read Azure DevOps.")).toBeTruthy()
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+    expect(document.body.textContent?.includes(fakeToken)).toBe(false)
+    expect(document.querySelector(".banner")).toBeNull()
+  })
+
+  it("drops phase-one cards when phase two fails hard on the first load", async () => {
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () =>
+          phaseOne({
+            unanswered: [commentCard],
+            approved: [approvedCard],
+            replies: [replyCard],
+            team: [],
+            tagged: [],
+            errors: [],
+          }),
+        loadThreads: async () => ({ ok: false, message: rejectedTokenMessage }),
+      }),
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText(rejectedTokenMessage)).toBeTruthy()
+    expect(screen.queryByText(approvedCard.title)).toBeNull()
+    expect(screen.queryByText(commentCard.title)).toBeNull()
+    expect(screen.queryByText(replyCard.title)).toBeNull()
+    expect(screen.queryByText(emptyTabMessage)).toBeNull()
+    expect(screen.getByRole("button", { name: "Refresh" }).getAttribute("aria-busy")).toBeNull()
+    expect(document.body.textContent?.includes(fakeToken)).toBe(false)
+    for (const tab of boardTabs) {
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-loading")).toBeNull()
+      expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-ready")).toBeNull()
+    }
+  })
+
+  it("restores the prior board when phase two fails hard", async () => {
+    let load = 0
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => {
+          load += 1
+          if (load === 1) return phaseOne(payload)
+          return phaseOne({
+            unanswered: [],
+            approved: [{ ...approvedCard, title: "New approved" }],
+            replies: [],
+            team: [],
+            tagged: [],
+            errors: [],
+          })
+        },
+        loadThreads: async () => (load === 1 ? phaseTwo(payload) : { ok: false, message: rejectedTokenMessage }),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect(screen.getByText(commentCard.title)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText(rejectedTokenMessage)).toBeTruthy()
+    expect(screen.queryByText("New approved")).toBeNull()
+    expect(screen.getByText(commentCard.title)).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Refresh" }).getAttribute("aria-busy")).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+    expect(screen.queryByText("New approved")).toBeNull()
+  })
+
+  it("shows the first-load error with no cards", async () => {
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => ({ ok: false, message: "Could not read Azure DevOps." }),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText("Could not read Azure DevOps.")).toBeTruthy()
+    expect(document.querySelector(".banner")).toBeNull()
+    expect(screen.queryByText("Keep the return URL")).toBeNull()
+    expect(screen.queryByText(emptyTabMessage)).toBeNull()
+    expect(document.body.textContent?.includes(fakeToken)).toBe(false)
+  })
+
+  it("shows the missing-token message with no input", async () => {
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => ({ ok: false, message: missingTokenMessage }),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText(/CLAUDE_ADO_PAT/)).toBeTruthy()
+    expect(screen.queryByText(emptyTabMessage)).toBeNull()
+    expect(screen.queryByRole("textbox")).toBeNull()
+    expect(screen.queryByRole("searchbox")).toBeNull()
+  })
+
+  it("shows empty copy only after a successful empty tab", async () => {
+    render(() => BoardPage(loaders({ ...payload, unanswered: [] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.textContent).toContain(emptyTabMessage)
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("0")
+  })
+
+  it("shows a named project failure with the other project's cards", async () => {
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          errors: ["Could not read project Alpha."],
+        }),
+      ),
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText("Could not read project Alpha.")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect(screen.getByText("Keep the return URL")).toBeTruthy()
+    expect(document.body.textContent?.includes(fakeToken)).toBe(false)
+    expect(document.querySelector(".banner")).toBeNull()
+  })
+
+  it("shows an Open PRs draft with the creator and opens the pull request from the card", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null)
+    render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    fireEvent.click(await screen.findByRole("tab", { name: "Open PRs" }))
+    expect(screen.getByText("Team change")).toBeTruthy()
+    expect(screen.getByText("Draft")).toBeTruthy()
+    expect(screen.getByText("Pat Lee")).toBeTruthy()
+    expect(screen.queryByText("Open this pull request in Azure DevOps")).toBeNull()
+    fireEvent.click(screen.getByRole("article"))
+    expect(open).toHaveBeenCalledWith(teamCard.adoUrl, "_blank", "noopener")
+    open.mockClear()
+    fireEvent.click(screen.getByRole("link", { name: "docs" }))
+    expect(open).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
+  it("marks Open PRs ready before comment threads return", async () => {
+    const first = deferred<Result<PullRequestPhasePayload>>()
+    const second = deferred<Result<ThreadPhasePayload>>()
+    render(() =>
+      BoardPage({
+        loadPullRequests: () => first.promise,
+        loadThreads: () => second.promise,
+      }),
+    )
+    first.resolve(phaseOne({ ...payload, team: [teamCard] }))
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Open PRs" }).querySelector(".tab-count-ready")).toBeTruthy(),
+    )
+    expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-loading")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(screen.getByText("Team change")).toBeTruthy()
+    expect(screen.getByText("Pat Lee")).toBeTruthy()
+  })
+
+  it("starts with Group by pull request unchecked on Comments and omits it on Approved PRs", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    expect(screen.queryByRole("checkbox", { name: "Group by pull request" })).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    const checkbox = screen.getByRole("checkbox", { name: "Group by pull request" }) as HTMLInputElement
+    expect(checkbox.checked).toBe(false)
+    expect(screen.queryByRole("heading", { name: `PR ${commentCard.pullRequestId} ${commentCard.title}` })).toBeNull()
+    expect(screen.getByText(commentCard.title)).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    expect(screen.queryByRole("checkbox", { name: "Group by pull request" })).toBeNull()
+  })
+
+  it("groups two threads of one pull request into one section", async () => {
+    const first = { ...commentCard, key: "t1", pullRequestId: 10, threadId: 21, title: "Shared work" }
+    const second = { ...commentCard, key: "t2", pullRequestId: 10, threadId: 22, title: "Shared work" }
+    render(() => BoardPage(loaders({ ...payload, unanswered: [first, second] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by pull request" }))
+    const heading = screen.getByRole("heading", { name: "PR 10 Shared work" })
+    const section = heading.closest("section")
+    expect(section?.querySelectorAll("article.card")).toHaveLength(2)
+    expect(section?.textContent).toContain("21")
+    expect(section?.textContent).toContain("22")
+  })
+
+  it("keeps pull request 10 in two repositories as two sections", async () => {
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          unanswered: [
+            {
+              ...commentCard,
+              key: "api-10",
+              pullRequestId: 10,
+              threadId: 1,
+              title: "Ten",
+              repository: "api",
+              repositoryId: "repo-api",
+            },
+            {
+              ...commentCard,
+              key: "web-10",
+              pullRequestId: 10,
+              threadId: 2,
+              title: "Ten",
+              repository: "web",
+              repositoryId: "repo-web",
+            },
+          ],
+        }),
+      ),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by pull request" }))
+    const headings = screen.getAllByRole("heading", { name: "PR 10 Ten" })
+    expect(headings).toHaveLength(2)
+    expect(headings[0]?.closest("section")?.textContent).toContain("api")
+    expect(headings[1]?.closest("section")?.textContent).toContain("web")
+    expect(headings[0]?.closest("section")).not.toBe(headings[1]?.closest("section"))
+  })
+
+  it("puts the section with the newer comment first", async () => {
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          unanswered: [
+            { ...commentCard, key: "new", pullRequestId: 10, threadId: 3, title: "Newer" },
+            { ...commentCard, key: "old-other", pullRequestId: 12, threadId: 4, title: "Older" },
+            { ...commentCard, key: "old-same", pullRequestId: 10, threadId: 2, title: "Newer" },
+          ],
+        }),
+      ),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by pull request" }))
+    const headings = [...document.querySelectorAll(".pr-section-heading")].map((node) => node.textContent?.trim())
+    expect(headings).toEqual(["PR 10 Newer", "PR 12 Older"])
+    const firstSection = document.querySelector(".pr-section")
+    const threads = [...(firstSection?.querySelectorAll(".pair") ?? [])]
+      .filter((node) => node.textContent?.includes("Thread"))
+      .map((node) => node.textContent?.replace(/\s+/g, " ").trim())
+    expect(threads).toEqual(["Thread 3", "Thread 2"])
+  })
+
+  it("groups Replies when the box is checked on Comments", async () => {
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          unanswered: [commentCard],
+          replies: [
+            { ...replyCard, key: "r-a", pullRequestId: 20, threadId: 8, title: "Reply work" },
+            { ...replyCard, key: "r-b", pullRequestId: 20, threadId: 9, title: "Reply work" },
+          ],
+        }),
+      ),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by pull request" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Replies to my reviews" }))
+    expect((screen.getByRole("checkbox", { name: "Group by pull request" }) as HTMLInputElement).checked).toBe(true)
+    const heading = screen.getByRole("heading", { name: "PR 20 Reply work" })
+    expect(heading.closest("section")?.querySelectorAll("article.card")).toHaveLength(2)
+  })
+
+  it("shows the checkbox and Nothing matches on an empty comment tab", async () => {
+    render(() => BoardPage(loaders({ ...payload, unanswered: [] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect((screen.getByRole("checkbox", { name: "Group by pull request" }) as HTMLInputElement).checked).toBe(false)
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.textContent).toContain(emptyTabMessage)
+    expect(panel?.querySelector(".pr-section")).toBeNull()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by pull request" }))
+    expect((screen.getByRole("checkbox", { name: "Group by pull request" }) as HTMLInputElement).checked).toBe(true)
+    expect(panel?.textContent).toContain(emptyTabMessage)
+    expect(panel?.querySelector(".pr-section")).toBeNull()
+    expect(screen.queryByRole("heading", { name: /^PR / })).toBeNull()
+  })
+
+  it("starts Group by author unchecked on both comment tabs and does not share it with Open PRs", async () => {
+    const patReply = commentWith("r-pat", "pat", "Pat Lee", {
+      pullRequestId: 20,
+      threadId: 8,
+      title: "Reply work",
+    })
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          unanswered: [commentCard],
+          replies: [patReply],
+          team: [teamCard],
+        }),
+      ),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    const commentsAuthor = screen.getByRole("checkbox", { name: "Group by author" }) as HTMLInputElement
+    const commentsPr = screen.getByRole("checkbox", { name: "Group by pull request" }) as HTMLInputElement
+    expect(commentsAuthor.checked).toBe(false)
+    expect(commentsPr.checked).toBe(false)
+    const commentsFilters = document.querySelector('[role="tabpanel"]:not([hidden]) .tab-filters')
+    expect(
+      [...(commentsFilters?.querySelectorAll("label") ?? [])].map((node) => node.textContent?.replace(/\s+/g, " ").trim()),
+    ).toEqual(["Group by author", "Group by pull request"])
+    fireEvent.click(commentsAuthor)
+    expect(screen.getByRole("heading", { name: "Riley Chen" })).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(screen.queryByRole("checkbox", { name: "Group by pull request" })).toBeNull()
+    const openAuthor = screen.getByRole("checkbox", { name: "Group by author" }) as HTMLInputElement
+    expect(openAuthor.checked).toBe(false)
+    expect(screen.queryByRole("heading", { name: "Riley Chen" })).toBeNull()
+    expect(screen.queryByRole("heading", { name: "Pat Lee" })).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    const approvedAuthor = screen.getByRole("checkbox", { name: "Group by author" }) as HTMLInputElement
+    expect(approvedAuthor.checked).toBe(false)
+    expect(screen.queryByRole("heading", { name: "Casey Nguyen" })).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Replies to my reviews" }))
+    const repliesAuthor = screen.getByRole("checkbox", { name: "Group by author" }) as HTMLInputElement
+    expect(repliesAuthor.checked).toBe(true)
+    expect(screen.getByRole("heading", { name: "Pat Lee" })).toBeTruthy()
+    expect(screen.queryByRole("heading", { name: "Riley Chen" })).toBeNull()
+  })
+
+  it("keeps comment Group by author after Refresh and shows both boxes on an empty tab", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect(screen.getByRole("heading", { name: "Riley Chen" })).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitIdle()
+    expect((screen.getByRole("checkbox", { name: "Group by author" }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole("checkbox", { name: "Group by pull request" }) as HTMLInputElement).checked).toBe(false)
+    expect(screen.getByRole("heading", { name: "Riley Chen" })).toBeTruthy()
+  })
+
+  it("shows both grouping checkboxes and Nothing matches on an empty comment tab", async () => {
+    render(() => BoardPage(loaders({ ...payload, unanswered: [] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect((screen.getByRole("checkbox", { name: "Group by author" }) as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByRole("checkbox", { name: "Group by pull request" }) as HTMLInputElement).checked).toBe(false)
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.textContent).toContain(emptyTabMessage)
+    expect(panel?.querySelector(".pr-section")).toBeNull()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect((screen.getByRole("checkbox", { name: "Group by author" }) as HTMLInputElement).checked).toBe(true)
+    expect(panel?.textContent).toContain(emptyTabMessage)
+    expect(panel?.querySelector(".pr-section")).toBeNull()
+    expect(screen.queryByRole("heading", { name: /^PR / })).toBeNull()
+    expect(screen.queryByRole("heading", { name: "?" })).toBeNull()
+  })
+
+  it("groups comment cards by author with blank names as ? and keeps same names with different ids apart", async () => {
+    const riley = commentWith("c-riley", "riley", "Riley Chen", {
+      pullRequestId: 10,
+      threadId: 1,
+      title: "Riley work",
+      conversation: [
+        {
+          authorId: "casey",
+          authorName: "Casey Nguyen",
+          initials: "CN",
+          publishedAt: "2:51 PM CST",
+          text: "Can we keep returnUrl on the query string?",
+          snippet: "Can we keep returnUrl on the query string?",
+        },
+        {
+          authorId: "riley",
+          authorName: "Riley Chen",
+          initials: "RC",
+          publishedAt: "3:30 PM CDT",
+          text: "Please keep returnUrl.",
+          snippet: "Please keep returnUrl.",
+        },
+      ],
+    })
+    const pat = commentWith("c-pat", "pat", "Pat Lee", {
+      pullRequestId: 11,
+      threadId: 2,
+      title: "Pat work",
+    })
+    const unnamed = commentWith("c-blank", "unknown", "", {
+      pullRequestId: 12,
+      threadId: 3,
+      title: "No name",
+    })
+    const otherRiley = commentWith("c-riley-2", "riley-other", "Riley Chen", {
+      pullRequestId: 13,
+      threadId: 4,
+      title: "Other Riley",
+    })
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          unanswered: [riley, pat, unnamed, otherRiley],
+        }),
+      ),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    const mixedPanel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(mixedPanel?.querySelector(".pr-section")).toBeNull()
+    expect(mixedPanel?.querySelectorAll(".board")).toHaveLength(1)
+    expect(mixedPanel?.querySelectorAll(".board article.card")).toHaveLength(4)
+    expect(screen.queryByRole("heading", { name: "Riley Chen" })).toBeNull()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    const headings = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) .pr-section-heading')].map((node) =>
+      node.textContent?.trim(),
+    )
+    expect(headings).toEqual(["Riley Chen", "Pat Lee", "?", "Riley Chen"])
+    expect(screen.queryByRole("heading", { name: "Casey Nguyen" })).toBeNull()
+    const rileyHeadings = screen.getAllByRole("heading", { name: "Riley Chen", level: 2 })
+    expect(rileyHeadings).toHaveLength(2)
+    expect(rileyHeadings[0]?.closest("section")?.textContent).toContain("Riley work")
+    expect(rileyHeadings[1]?.closest("section")?.textContent).toContain("Other Riley")
+    expect(screen.getByRole("heading", { name: "Pat Lee", level: 2 }).closest("section")?.textContent).toContain(
+      "Pat work",
+    )
+    expect(screen.getByRole("heading", { name: "?", level: 2 }).closest("section")?.textContent).toContain("No name")
+  })
+
+  it("nests pull-request sections inside author sections when both boxes are checked", async () => {
+    const rileyTenApi = commentWith("r10-api", "riley", "Riley Chen", {
+      pullRequestId: 10,
+      threadId: 21,
+      title: "Shared work",
+      repository: "api",
+      repositoryId: "repo-api",
+    })
+    const rileyTenApiTwo = commentWith("r10-api-2", "riley", "Riley Chen", {
+      pullRequestId: 10,
+      threadId: 22,
+      title: "Shared work",
+      repository: "api",
+      repositoryId: "repo-api",
+    })
+    const rileyTwelve = commentWith("r12", "riley", "Riley Chen", {
+      pullRequestId: 12,
+      threadId: 23,
+      title: "Later work",
+    })
+    const rileyTenWeb = commentWith("r10-web", "riley", "Riley Chen", {
+      pullRequestId: 10,
+      threadId: 24,
+      title: "Shared work",
+      repository: "web",
+      repositoryId: "repo-web",
+    })
+    const patTen = commentWith("p10", "pat", "Pat Lee", {
+      pullRequestId: 10,
+      threadId: 25,
+      title: "Shared work",
+      repository: "api",
+      repositoryId: "repo-api",
+    })
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          unanswered: [rileyTenApi, rileyTenApiTwo, rileyTwelve, rileyTenWeb, patTen],
+        }),
+      ),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by pull request" }))
+    const riley = screen.getByRole("heading", { name: "Riley Chen", level: 2 }).closest("section")
+    const pat = screen.getByRole("heading", { name: "Pat Lee", level: 2 }).closest("section")
+    const rileyInner = [...(riley?.querySelectorAll(":scope > .pr-section") ?? [])]
+    expect(
+      rileyInner.map((section) => section.querySelector(".pr-section-heading")?.textContent?.trim()),
+    ).toEqual(["PR 10 Shared work", "PR 12 Later work", "PR 10 Shared work"])
+    expect(rileyInner[0]?.querySelector("h3.pr-section-heading")).toBeTruthy()
+    expect(rileyInner[0]?.querySelectorAll("article.card")).toHaveLength(2)
+    expect(rileyInner[0]?.textContent).toContain("21")
+    expect(rileyInner[0]?.textContent).toContain("22")
+    expect(rileyInner[1]?.querySelectorAll("article.card")).toHaveLength(1)
+    expect(rileyInner[2]?.textContent).toContain("web")
+    expect(pat?.querySelectorAll(":scope > .pr-section")).toHaveLength(1)
+    expect(pat?.querySelector("h3.pr-section-heading")?.textContent?.trim()).toBe("PR 10 Shared work")
+    expect(pat?.querySelectorAll("article.card")).toHaveLength(1)
+    expect(document.querySelectorAll('[role="tabpanel"]:not([hidden]) h2.pr-section-heading')).toHaveLength(2)
+  })
+
+  it("starts Only mine unchecked on Approved PRs and keeps it on an empty tab", async () => {
+    render(() => BoardPage(loaders({ ...payload, approved: [] })))
+    await waitIdle()
+    const checkbox = screen.getByRole("checkbox", { name: "Only mine" }) as HTMLInputElement
+    expect(checkbox.checked).toBe(false)
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.textContent).toContain(emptyTabMessage)
+    expect(screen.getByRole("checkbox", { name: "Only mine" })).toBeTruthy()
+  })
+
+  it("hides a teammate's approved pull request when Only mine is checked", async () => {
+    render(() => BoardPage(loaders({ ...payload, approved: [approvedCard, teammateApprovedCard] })))
+    await waitIdle()
+    expect(screen.getByText(teammateApprovedCard.title)).toBeTruthy()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    expect(screen.queryByText(teammateApprovedCard.title)).toBeNull()
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+  })
+
+  it("groups Approved PRs by author with the newer creator first", async () => {
+    const older = {
+      ...teammateApprovedCard,
+      key: "older",
+      pullRequestId: 10,
+      title: "Older approved",
+    }
+    const newer = {
+      ...approvedCard,
+      key: "newer",
+      pullRequestId: 11,
+      title: "Newer approved",
+    }
+    render(() => BoardPage(loaders({ ...payload, approved: [newer, older] })))
+    await waitIdle()
+    expect(screen.queryByRole("heading", { name: "Casey Nguyen" })).toBeNull()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    const headings = [...document.querySelectorAll(".pr-section-heading")].map((node) => node.textContent?.trim())
+    expect(headings).toEqual(["Casey Nguyen", "Pat Lee"])
+    expect(screen.getByRole("heading", { name: "Casey Nguyen" }).closest("section")?.querySelectorAll("article.card")).toHaveLength(
+      1,
+    )
+  })
+
+  it("groups Open PRs by author into two creator sections and uses ? for a blank name", async () => {
+    const unnamed = {
+      ...teamCard,
+      key: "unnamed-open",
+      pullRequestId: 1912,
+      title: "No creator name",
+      creatorId: "user-unknown",
+      creatorName: "",
+    }
+    render(() => BoardPage(loaders({ ...payload, team: [unnamed, teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(screen.queryByRole("heading", { name: "Pat Lee" })).toBeNull()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    const headings = [...document.querySelectorAll(".pr-section-heading")].map((node) => node.textContent?.trim())
+    expect(headings).toEqual(["?", "Pat Lee"])
+    expect(document.querySelectorAll(".pr-section")).toHaveLength(2)
+    const blank = screen.getByRole("heading", { name: "?" }).closest("section")
+    const pat = screen.getByRole("heading", { name: "Pat Lee" }).closest("section")
+    expect(blank?.querySelectorAll("article.card")).toHaveLength(1)
+    expect(blank?.textContent).toContain("No creator name")
+    expect(pat?.querySelectorAll("article.card")).toHaveLength(1)
+    expect(pat?.textContent).toContain(teamCard.title)
+  })
+
+  it("keeps Only mine on Open PRs independent of Approved PRs", async () => {
+    render(() => BoardPage(loaders({ ...payload, approved: [approvedCard, teammateApprovedCard], team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    expect(screen.queryByText(teammateApprovedCard.title)).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect((screen.getByRole("checkbox", { name: "Only mine" }) as HTMLInputElement).checked).toBe(false)
+    expect(screen.getByText(teamCard.title)).toBeTruthy()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    expect(screen.queryByText(teamCard.title)).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    expect((screen.getByRole("checkbox", { name: "Only mine" }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it("clears the tag filter when Only mine is checked and ignores a tag click while Only mine is on", async () => {
+    let calls = 0
+    const seen: Array<{ scope?: string; includeTagged?: boolean }> = []
+    render(() =>
+      BoardPage({
+        loadPullRequests: async (scope, includeTagged) => {
+          calls += 1
+          seen.push({ scope, includeTagged })
+          if (includeTagged) {
+            return phaseOne({
+              ...payload,
+              team: [teamCard, mineOpenCard],
+              tagged: [taggedCard],
+            })
+          }
+          return phaseOne({ ...payload, team: [teamCard, mineOpenCard] })
+        },
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect((screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }) as HTMLInputElement).checked).toBe(
+      false,
+    )
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
+    await waitFor(() => expect(screen.getByText(taggedCard.title)).toBeTruthy())
+    expect(seen.at(-1)).toEqual({ scope: "full", includeTagged: true })
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    expect((screen.getByRole("checkbox", { name: "Only mine" }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }) as HTMLInputElement).checked).toBe(
+      false,
+    )
+    expect(screen.queryByText(taggedCard.title)).toBeNull()
+    expect(screen.queryByText(teamCard.title)).toBeNull()
+    expect(screen.getByText(mineOpenCard.title)).toBeTruthy()
+    const before = calls
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
+    expect((screen.getByRole("checkbox", { name: "Only mine" }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }) as HTMLInputElement).checked).toBe(
+      false,
+    )
+    expect(calls).toBe(before)
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect(calls).toBe(before)
+  })
+
+  it("lists two project failures in the fetch notice and does not open Settings", async () => {
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          errors: ["Could not read project Example.Core.", "Could not read project Example.LoganProject."],
+        }),
+      ),
+    )
+    await waitIdle()
+    expect(document.querySelector(".banner")).toBeNull()
+    expect(screen.queryByRole("alert")).toBeNull()
+    const notice = screen.getByRole("button", { name: "Fetch problems" })
+    const gear = screen.getByRole("button", { name: "Settings" })
+    expect(notice.nextElementSibling === gear || notice.parentElement?.nextElementSibling === gear).toBe(true)
+    fireEvent.click(notice)
+    const items = [...document.querySelectorAll(".fetch-problems-list li")].map((node) => node.textContent)
+    expect(items).toEqual(["Could not read project Example.Core.", "Could not read project Example.LoganProject."])
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull()
+    expect(document.body.textContent?.includes(fakeToken)).toBe(false)
+    fireEvent.click(notice)
+    expect(document.querySelector(".fetch-problems-list")).toBeNull()
+  })
+
+  it("hides Fetch problems when there is no failure", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    expect(screen.queryByRole("button", { name: "Fetch problems" })).toBeNull()
+    expect(document.querySelector(".banner")).toBeNull()
+  })
+})
