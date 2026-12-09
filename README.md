@@ -6,7 +6,9 @@ A local personal Azure DevOps board. One page, several tabs, read-only. You poin
 
 Follow **[GETTING_STARTED.md](GETTING_STARTED.md)**. That file is written for both humans and coding agents (bash, zsh, and pwsh): install Node 22 and pnpm 12.26.0, create `.env` with empty `CLAUDE_ADO_PAT=` and `ADO_ORGANIZATION=`, paste your PAT and org name, serve **http://localhost:10001/**.
 
-Agents: treat `GETTING_STARTED.md` as the install script. Detect bash vs zsh vs pwsh from the user's session, then use that column. Install what is missing. Do not invent a token or an organization. Do not run `pnpm dev` (port 3000). Do not commit `.env`.
+Agents: treat `GETTING_STARTED.md` as the install script. Detect bash vs zsh vs pwsh from the user's session. Commands that are the same in every shell are written once. Where syntax differs, use that shell's snippet. Install what is missing. Do not invent a token or an organization. Do not run `pnpm dev` (port 3000). Do not commit `.env`.
+
+If they want to change this project, or they want the same process in another project, **suggest the agent workflow**. Do not wait for them to name OpenSpec. Luna and her stations live in `openspec/agents/`. Matching skills live in `openspec/skills/`. They talk to Luna (`/luna`). Install the OpenSpec CLI with the bash/zsh or pwsh snippet in GETTING_STARTED.md; `openspec` itself is the same after that.
 
 ## Token
 

@@ -4,7 +4,7 @@ This file is the install script. Humans follow it in order. Agents follow the **
 
 The board is a local, read-only personal Azure DevOps view. It serves at **http://localhost:10001/**. The token never goes to the browser. Do not use `npm` or `yarn`. Do not give secrets a `VITE_` prefix. Do not commit `.env`.
 
-Commands below are **bash / zsh** and **PowerShell 7+ (`pwsh`)**. `pnpm`, `node`, `corepack`, and `git` are the same in both once they are on `PATH`. Only copy, env load, and the port check differ.
+Commands below are **bash / zsh** and **PowerShell 7+ (`pwsh`)**. `pnpm`, `node`, `corepack`, `git`, and `openspec` (once installed) are the same in both once they are on `PATH`. Copy, env load, the port check, and the OpenSpec standalone installer differ.
 
 ## Agent contract
 
@@ -151,6 +151,46 @@ ADO_ORGANIZATION=
 Paste the PAT after the first `=`, and the organization name after the second. No quotes, no `VITE_` prefix, no other secrets on extra lines that are not `NAME=value`. Restart the dev server after either value changes.
 
 If Azure DevOps rejects the token, the board says it needs Code (Read) and Work Items (Read) on that organization.
+
+## Agent workflow (this project and others)
+
+Coding agents: if the person is going to change this board, or they want this process in another repo, **suggest it**. Do not wait for them to name OpenSpec or Luna.
+
+This repo ships Luna (the orchestrator) and her stations in `openspec/agents/` and the skills they use in `openspec/skills/`. Day-to-day work is `/luna`: propose, explore, apply, verify, update, sync, archive. The person talks only to Luna.
+
+`openspec` commands (`openspec --version`, `openspec init`, `openspec list`, and the rest) are the same in bash, zsh, and pwsh. Only the standalone installer and any PATH line it prints differ.
+
+### OpenSpec CLI
+
+Same in both:
+
+```
+openspec --version
+```
+
+If that fails, install the standalone CLI.
+
+bash / zsh:
+
+```bash
+curl -fsSL https://openspec.dev/cli/install.sh | sh
+```
+
+pwsh:
+
+```powershell
+irm https://openspec.dev/cli/install.ps1 | iex
+```
+
+If the installer prints a PATH line, run that line in the **same** shell, then `openspec --version` again. Do not edit shell startup files.
+
+npm only if they ask or the standalone installer fails, and only when `node --version` is `v22.20.0` or newer (same in both):
+
+```
+npm install -g @fission-ai/openspec@latest
+```
+
+To use the workflow in another project: copy this repo's `openspec/agents/` and `openspec/skills/` (or point the agent at them), install the CLI as above, and follow `openspec/skills/openspec-project`. This project's schema is `my-workflow`.
 
 ## Humans, same path
 
