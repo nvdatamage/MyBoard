@@ -131,6 +131,12 @@ describe("loadBoard", () => {
       async loadCode() {
         return { ok: true, value: { comments: [], codeFailed: false } }
       },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
     }
     const first = await loadPullRequests(reader)
     expect(threadsSupplied).toBe(false)
@@ -150,6 +156,7 @@ describe("loadBoard", () => {
     expect(second.ok).toBe(true)
     if (!second.ok) return
     expect(second.value.unanswered).toHaveLength(1)
+    expect(second.value.activeCommentsOnMyPrs).toHaveLength(1)
     expect(second.value.replies).toHaveLength(1)
     expect("pending" in second.value).toBe(false)
     const result = await loadBoard(reader)
@@ -178,6 +185,12 @@ describe("loadBoard", () => {
       },
       async loadCode() {
         return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
       },
     }
     const first = await loadPullRequests(reader)
@@ -210,6 +223,12 @@ describe("loadBoard", () => {
       },
       async loadCode() {
         return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
       },
     }
     const first = await loadPullRequests(reader)
@@ -257,6 +276,12 @@ describe("loadBoard", () => {
       },
       async loadCode() {
         return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
       },
     }
     const first = await loadPullRequests(reader, "team")
@@ -306,6 +331,12 @@ describe("loadBoard", () => {
       async loadCode() {
         return { ok: true, value: { comments: [], codeFailed: false } }
       },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
     }
     const without = await loadPullRequests(reader, "team", false)
     expect(without.ok).toBe(true)
@@ -336,6 +367,12 @@ describe("loadBoard", () => {
       async loadCode() {
         return { ok: true, value: { comments: [], codeFailed: false } }
       },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
     }
     await loadPullRequests(reader, "replies")
     await loadPullRequests(reader)
@@ -356,7 +393,96 @@ describe("loadBoard", () => {
       async loadCode() {
         return { ok: false, message: missingTokenMessage }
       },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
     }
     expect(await loadBoard(reader)).toEqual({ ok: false, message: missingTokenMessage })
+  })
+
+  it("returns both Comments lists from the same in-memory pull requests", async () => {
+    const reader: AdoReader = {
+      async readPullRequests() {
+        return { ok: false, message: "unused" }
+      },
+      async readThreads() {
+        return {
+          ok: true,
+          value: {
+            userId: me,
+            failedProjects: [],
+            pullRequests: [
+              pullRequest({
+                threads: [
+                  {
+                    id: 12,
+                    status: "active",
+                    comments: [
+                      {
+                        id: 1,
+                        authorId: "user-other",
+                        authorName: "Riley Chen",
+                        publishedAt: "2026-07-15T20:30:00Z",
+                        text: "Please keep returnUrl.",
+                      },
+                    ],
+                  },
+                  {
+                    id: 13,
+                    status: "active",
+                    comments: [
+                      {
+                        id: 1,
+                        authorId: "user-other",
+                        authorName: "Riley Chen",
+                        publishedAt: "2026-07-15T18:00:00Z",
+                        text: "Please fix this.",
+                      },
+                      {
+                        id: 2,
+                        authorId: me,
+                        authorName: "Casey Nguyen",
+                        publishedAt: "2026-07-15T21:00:00Z",
+                        text: "Done.",
+                      },
+                    ],
+                  },
+                ],
+              }),
+            ],
+          },
+        }
+      },
+      async readBoard() {
+        return { ok: false, message: "unused" }
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
+    }
+    const result = await loadThreads(reader, {
+      userId: me,
+      pullRequests: [],
+      failedProjects: [],
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.unanswered.map((card) => card.threadId)).toEqual([12])
+    expect(result.value.activeCommentsOnMyPrs.map((card) => card.threadId)).toEqual([13, 12])
+    expect(result.value.activeCommentsOnMyPrs[0]?.comment.text).toBe("Done.")
+    expect(result.value.unanswered[0]?.conversation).toHaveLength(1)
+    expect(result.value.activeCommentsOnMyPrs[0]?.conversation.map((entry) => entry.text)).toEqual([
+      "Please fix this.",
+      "Done.",
+    ])
   })
 })

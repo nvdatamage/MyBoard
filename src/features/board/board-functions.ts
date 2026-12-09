@@ -110,6 +110,33 @@ export const loadCodeFn = createServerFn({ method: "POST" })
     return loadCommentCode(defaultAdoReader(), data)
   })
 
+const threadWriteInput = z.object({
+  project: z.string(),
+  repositoryId: z.string(),
+  pullRequestId: z.number().int(),
+  threadId: z.number().int(),
+})
+
+export const replyThreadInput = threadWriteInput.extend({
+  content: z.string(),
+})
+
+export const resolveThreadInput = threadWriteInput
+
+export const replyThreadFn = createServerFn({ method: "POST" })
+  .validator(replyThreadInput)
+  .handler(async ({ data }) => {
+    const { defaultAdoReader } = await import("~/server/ado/client")
+    return defaultAdoReader().replyToThread(data)
+  })
+
+export const resolveThreadFn = createServerFn({ method: "POST" })
+  .validator(resolveThreadInput)
+  .handler(async ({ data }) => {
+    const { defaultAdoReader } = await import("~/server/ado/client")
+    return defaultAdoReader().resolveThread(data)
+  })
+
 const teammateInput = z.object({
   id: z.string(),
   displayName: z.string(),

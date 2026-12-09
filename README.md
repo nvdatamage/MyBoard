@@ -1,6 +1,6 @@
 # MyBoard
 
-A local personal Azure DevOps board. One page, several tabs, read-only. You point it at your Azure DevOps organization with `ADO_ORGANIZATION`. The access token stays in the server process. The browser never sees it.
+A local personal Azure DevOps board. One page, several tabs. You point it at your Azure DevOps organization with `ADO_ORGANIZATION`. The access token stays in the server process. The browser never sees it. The server may post one text reply on an existing pull-request thread or mark that thread Resolved (`fixed`).
 
 ## Run it
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { PullRequest } from "~/modules/board-policy/board-policy"
-import { pullRequestInput, pullRequestReadInput, threadPhaseInput } from "./board-functions"
+import { pullRequestInput, pullRequestReadInput, replyThreadInput, resolveThreadInput, threadPhaseInput } from "./board-functions"
 
 const mapped = {
   id: 1842,
@@ -67,5 +67,21 @@ describe("load threads input", () => {
     }
     expect(pullRequestInput.parse(mapped)).toEqual(mapped)
     expect(threadPhaseInput.parse(input)).toEqual(input)
+  })
+})
+
+describe("thread write input", () => {
+  const target = {
+    project: "Beta",
+    repositoryId: "repo-api",
+    pullRequestId: 1842,
+    threadId: 12,
+  }
+
+  it("rejects a non-integer pull request or thread id", () => {
+    expect(replyThreadInput.safeParse({ ...target, content: "Landed." }).success).toBe(true)
+    expect(replyThreadInput.safeParse({ ...target, pullRequestId: 1.5, content: "Landed." }).success).toBe(false)
+    expect(resolveThreadInput.safeParse(target).success).toBe(true)
+    expect(resolveThreadInput.safeParse({ ...target, threadId: 12.2 }).success).toBe(false)
   })
 })

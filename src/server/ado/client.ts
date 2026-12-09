@@ -1,22 +1,31 @@
 import {
+  avatarSrc,
   codeWindow,
   codeSelectionFailedMessage,
+  displayComment,
+  emptyReplyMessage,
+  invalidThreadTargetMessage,
+  maxReplyCharacters,
   missingOrganizationMessage,
   missingTokenMessage,
   projectFailureMessage,
   rejectedGraphTokenMessage,
+  rejectedThreadsWriteMessage,
   rejectedTokenMessage,
+  replyTooLongMessage,
   rosterReadFailureMessage,
   type CodeContextInput,
   type CodeContextValue,
+  type DisplayComment,
   type PullRequest,
   type Result,
   type WorkItem,
 } from "~/modules/board-policy/board-policy"
 import { defaultRosterPath, openTeamStore } from "~/server/roster/team-store"
-import { mapPullRequest, mapThread, mapWorkItem, mapWorkItemRefs, workItemProjectFromUrl } from "./mapper"
+import { mapHumanComments, mapPullRequest, mapThread, mapWorkItem, mapWorkItemRefs, workItemProjectFromUrl } from "./mapper"
 import {
   collectionSchema,
+  commentSchema,
   connectionDataSchema,
   graphStorageKeySchema,
   graphUserSchema,
@@ -85,11 +94,22 @@ function pullRequestQueryPlan(scope: PullRequestScope = "full"): PullRequestQuer
   return { userCreator: true, userReviewer: true, teammates: true, readRoster: true }
 }
 
+export type ThreadWriteTarget = {
+  project: string
+  repositoryId: string
+  pullRequestId: number
+  threadId: number
+}
+
+export type ReplyTarget = ThreadWriteTarget & { content: string }
+
 export type AdoReader = {
   readPullRequests(scope?: PullRequestScope): Promise<Result<BoardRead>>
   readThreads(input: BoardRead): Promise<Result<BoardRead>>
   readBoard(): Promise<Result<BoardRead>>
   loadCode(input: CodeContextInput): Promise<Result<CodeContextValue>>
+  replyToThread(input: ReplyTarget): Promise<Result<DisplayComment>>
+  resolveThread(input: ThreadWriteTarget): Promise<Result<true>>
 }
 
 export type AdoReaderOptions = {
@@ -104,6 +124,13 @@ class AdoAuthError extends Error {
   constructor() {
     super(rejectedTokenMessage)
     this.name = "AdoAuthError"
+  }
+}
+
+class AdoForbiddenWriteError extends Error {
+  constructor() {
+    super(rejectedThreadsWriteMessage)
+    this.name = "AdoForbiddenWriteError"
   }
 }
 
@@ -469,7 +496,96 @@ export function createAdoReader(options: AdoReaderOptions = {}): AdoReader {
     return input.lastMergeSourceCommit
   }
 
-  return { readPullRequests, readThreads, readBoard, loadCode }
+  function integerTarget(input: ThreadWriteTarget): boolean {
+    return Number.isInteger(input.pullRequestId) && Number.isInteger(input.threadId)
+  }
+
+  function threadResourceUrl(input: ThreadWriteTarget, comments: boolean): string {
+    const path = `${base}/${encodeURIComponent(input.project)}/_apis/git/repositories/${encodeURIComponent(input.repositoryId)}/pullRequests/${input.pullRequestId}/threads/${input.threadId}`
+    return comments ? `${path}/comments` : path
+  }
+
+  async function writeJson(
+    url: string,
+    token: string,
+    method: "POST" | "PATCH",
+    body: unknown,
+    project: string,
+  ): Promise<unknown> {
+    const response = await fetchImpl(withApiVersion(url), {
+      method,
+      headers: {
+        Accept: "application/json",
+        Authorization: authorizationHeader(token),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    })
+    if (response.status === 401) {
+      onError({ status: 401, project })
+      throw new AdoAuthError()
+    }
+    if (response.status === 403) {
+      onError({ status: 403, project })
+      throw new AdoForbiddenWriteError()
+    }
+    if (!response.ok) {
+      onError({ status: response.status, project })
+      throw new AdoHttpError(response.status, project)
+    }
+    if (method === "PATCH") {
+      await response.text()
+      return undefined
+    }
+    return response.json()
+  }
+
+  function writeFailure(error: unknown): Result<never> {
+    if (error instanceof AdoAuthError) return { ok: false, message: rejectedTokenMessage }
+    if (error instanceof AdoForbiddenWriteError) return { ok: false, message: rejectedThreadsWriteMessage }
+    return { ok: false, message: error instanceof Error ? error.message : "Azure DevOps request failed." }
+  }
+
+  async function replyToThread(input: ReplyTarget): Promise<Result<DisplayComment>> {
+    const content = input.content.trim()
+    if (!content) return { ok: false, message: emptyReplyMessage }
+    if (content.length > maxReplyCharacters) return { ok: false, message: replyTooLongMessage }
+    if (!integerTarget(input)) return { ok: false, message: invalidThreadTargetMessage }
+    const token = readAccessToken(env)
+    if (!token) return { ok: false, message: missingTokenMessage }
+    if (!organization) return { ok: false, message: missingOrganizationMessage }
+    try {
+      const json = await writeJson(
+        threadResourceUrl(input, true),
+        token,
+        "POST",
+        { content, commentType: 1 },
+        input.project,
+      )
+      const parsed = commentSchema.parse(json)
+      const [human] = mapHumanComments({ id: input.threadId, comments: [parsed] })
+      if (!human) return { ok: false, message: "Azure DevOps request failed." }
+      const shown = displayComment(human)
+      return { ok: true, value: { ...shown, imageUrl: avatarSrc(shown.imageUrl) } }
+    } catch (error) {
+      return writeFailure(error)
+    }
+  }
+
+  async function resolveThread(input: ThreadWriteTarget): Promise<Result<true>> {
+    if (!integerTarget(input)) return { ok: false, message: invalidThreadTargetMessage }
+    const token = readAccessToken(env)
+    if (!token) return { ok: false, message: missingTokenMessage }
+    if (!organization) return { ok: false, message: missingOrganizationMessage }
+    try {
+      await writeJson(threadResourceUrl(input, false), token, "PATCH", { status: "fixed" }, input.project)
+      return { ok: true, value: true }
+    } catch (error) {
+      return writeFailure(error)
+    }
+  }
+
+  return { readPullRequests, readThreads, readBoard, loadCode, replyToThread, resolveThread }
 }
 
 export function defaultAdoReader(): AdoReader {

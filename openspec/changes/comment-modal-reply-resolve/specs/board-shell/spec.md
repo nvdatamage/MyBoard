@@ -12,3 +12,10 @@ The number SHALL change when that tab's card list changes. It SHALL be the lengt
 #### Scenario: Checkbox widens Comments on my PRs
 - **WHEN** Comments on my PRs shows 1 unanswered card and the user checks Include all active comments and one extra thread appears
 - **THEN** that tab's corner shows 2
+
+### Requirement: Read only and token stays on the server
+The board SHALL NOT send the access token to the browser. The only Azure DevOps write controls on the page SHALL be Reply and Resolve (`fixed`). The page SHALL NOT offer a control that votes or edits a work item.
+
+#### Scenario: Loaded page
+- **WHEN** the board has loaded
+- **THEN** the page contains no access token and no control that votes or edits a work item

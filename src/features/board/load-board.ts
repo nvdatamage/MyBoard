@@ -1,4 +1,5 @@
 import {
+  activeCommentsOnMyPrs,
   avatarSrc,
   buildBoard,
   projectFailureMessage,
@@ -30,6 +31,7 @@ export type PullRequestPhasePayload = {
 
 export type ThreadPhasePayload = {
   unanswered: BoardTabs["unanswered"]
+  activeCommentsOnMyPrs: CommentCard[]
   replies: BoardTabs["replies"]
   errors: string[]
 }
@@ -97,10 +99,12 @@ export async function loadThreads(reader: AdoReader, input: BoardRead): Promise<
   const tabs = proxyTabs(
     buildBoard(read.value.pullRequests, read.value.userId, read.value.teammateIds ?? []),
   )
+  const wider = activeCommentsOnMyPrs(read.value.pullRequests, read.value.userId).map(proxyCard)
   return {
     ok: true,
     value: {
       unanswered: tabs.unanswered,
+      activeCommentsOnMyPrs: wider,
       replies: tabs.replies,
       errors: phaseErrors(read.value.failedProjects, read.value.rosterError),
     },

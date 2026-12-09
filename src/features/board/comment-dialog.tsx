@@ -1,4 +1,4 @@
-import { For, Show, createEffect, type JSX } from "solid-js"
+import { For, Show, createEffect, createSignal, type JSX } from "solid-js"
 import { AuthorAvatar } from "./author-avatar"
 import { RichPreview } from "./rich-preview"
 import {
@@ -13,15 +13,27 @@ export function CommentDialog(props: {
   code?: CodeWindow
   codeFailed: boolean
   codeFirst: boolean
+  writing: boolean
   onClose: () => void
+  onReply: (content: string) => void
+  onResolve: () => void
 }): JSX.Element {
   let dialog: HTMLDialogElement | undefined
+  const [draft, setDraft] = createSignal("")
 
   createEffect(() => {
     const open = props.card
     if (!dialog) return
     if (open && !dialog.open) dialog.showModal()
     if (!open && dialog.open) dialog.close()
+  })
+
+  createEffect(() => {
+    const card = props.card
+    if (!card) return
+    void card.key
+    void card.conversation.length
+    setDraft("")
   })
 
   function onDialogClick(event: MouseEvent) {
@@ -45,16 +57,43 @@ export function CommentDialog(props: {
               <h2 class="title od-fill" id="comment-dialog-title" tabindex="-1">
                 Thread {card().threadId} on PR {card().pullRequestId}
               </h2>
+              <button
+                type="button"
+                class="close od-touch od-fixed"
+                disabled={props.writing}
+                onClick={() => props.onResolve()}
+              >
+                Resolve
+              </button>
               <button type="button" class="close od-touch od-fixed" onClick={() => props.onClose()}>
                 Close
               </button>
             </div>
             <Show when={props.codeFirst}>
               <CodeBlock card={card()} code={props.code} codeFailed={props.codeFailed} />
-              <Conversation comments={card().conversation} />
             </Show>
+            <Conversation comments={card().conversation} />
+            <textarea
+              class="reply"
+              aria-label="Reply"
+              placeholder="Start typing..."
+              value={draft()}
+              onInput={(event) => setDraft(event.currentTarget.value)}
+            />
+            <button
+              type="button"
+              class="close od-touch od-fixed"
+              disabled={props.writing}
+              onClick={() => {
+                if (props.writing) return
+                const text = draft().trim()
+                if (!text) return
+                props.onReply(text)
+              }}
+            >
+              Reply
+            </button>
             <Show when={!props.codeFirst}>
-              <Conversation comments={card().conversation} />
               <CodeBlock card={card()} code={props.code} codeFailed={props.codeFailed} />
             </Show>
             <a href={card().adoUrl} target="_blank" rel="noopener">

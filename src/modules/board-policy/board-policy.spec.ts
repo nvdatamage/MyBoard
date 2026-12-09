@@ -1,17 +1,21 @@
 import { describe, expect, it } from "vitest"
 import {
+  activeCommentsOnMyPrs,
   agentMetadata,
+  applyReply,
   approvedPullRequests,
   buildBoard,
   codeWindow,
   commentReplies,
   displayedWorkItems,
+  dropResolved,
   filterOnlyMine,
   formatCentralTime,
   openPullRequests,
   snippet,
   teamPullRequests,
   unansweredComments,
+  type DisplayComment,
   type HumanComment,
   type PullRequest,
   type PullRequestThread,
@@ -211,6 +215,173 @@ describe("unanswered comments", () => {
       me,
     )
     expect(ids(cards)).toEqual([2, 1])
+  })
+
+  it("keeps the full human thread and pastes only the latest other comment", () => {
+    const cards = unansweredComments(
+      [
+        pr({
+          threads: [
+            thread({
+              comments: [
+                comment({ authorId: me, authorName: "Casey Nguyen", text: "Earlier note." }),
+                comment({ id: 2, authorId: other, text: "Please fix this.", publishedAt: "2026-07-15T21:00:00Z" }),
+              ],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(cards[0]?.comment.authorId).toBe(other)
+    expect(cards[0]?.conversation.map((entry) => entry.text)).toEqual(["Earlier note.", "Please fix this."])
+    const paste = agentMetadata(cards[0]!, "comments")
+    expect(paste).toContain("Please fix this.")
+    expect(paste).not.toContain("Earlier note.")
+  })
+})
+
+describe("active comments on my PRs", () => {
+  const userLast = thread({
+    comments: [
+      comment({ authorId: other, text: "Please fix this." }),
+      comment({ id: 2, authorId: me, authorName: "Casey Nguyen", text: "Done.", publishedAt: "2026-07-15T21:00:00Z" }),
+    ],
+  })
+
+  it("hides a user-last thread from the default list and shows it with the user's face on the wider list", () => {
+    const source = [pr({ threads: [userLast] })]
+    expect(unansweredComments(source, me)).toHaveLength(0)
+    const cards = activeCommentsOnMyPrs(source, me)
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.comment.authorId).toBe(me)
+    expect(cards[0]?.comment.text).toBe("Done.")
+    expect(cards[0]?.conversation.map((entry) => entry.text)).toEqual(["Please fix this.", "Done."])
+  })
+
+  it("leaves out a thread whose only human comments are the current user's", () => {
+    const cards = activeCommentsOnMyPrs(
+      [pr({ threads: [thread({ comments: [comment({ authorId: me, text: "Only me." })] })] })],
+      me,
+    )
+    expect(cards).toHaveLength(0)
+  })
+
+  it("leaves out another person's pull request and a resolved thread", () => {
+    const source = [
+      pr({ creatorId: other, threads: [userLast] }),
+      pr({ id: 2, threads: [{ ...userLast, status: "fixed" }] }),
+    ]
+    expect(activeCommentsOnMyPrs(source, me)).toHaveLength(0)
+  })
+
+  it("sorts the wider list by the latest human comment", () => {
+    const cards = activeCommentsOnMyPrs(
+      [
+        pr({
+          threads: [
+            thread({
+              id: 1,
+              comments: [
+                comment({ authorId: other, text: "older" }),
+                comment({ id: 2, authorId: me, text: "old reply", publishedAt: "2026-07-01T12:00:00Z" }),
+              ],
+            }),
+            thread({
+              id: 2,
+              comments: [comment({ authorId: other, text: "newer", publishedAt: "2026-07-02T12:00:00Z" })],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(ids(cards)).toEqual([2, 1])
+    expect(cards[1]?.comment.text).toBe("old reply")
+  })
+})
+
+describe("reply and resolve on loaded cards", () => {
+  function added(text: string): DisplayComment {
+    return {
+      authorId: me,
+      authorName: "Casey Nguyen",
+      initials: "CN",
+      publishedAt: "4:30 PM CDT",
+      text,
+      snippet: text,
+    }
+  }
+
+  it("appends a reply to the replies paste and keeps the latest other face", () => {
+    const cards = commentReplies(
+      [
+        pr({
+          creatorId: other,
+          threads: [
+            thread({
+              comments: [
+                comment({ authorId: me, authorName: "Casey Nguyen", text: "Please keep returnUrl." }),
+                comment({ id: 2, authorId: other, text: "Agreed.", publishedAt: "2026-07-15T21:00:00Z" }),
+              ],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    const next = applyReply(cards, cards[0]!.key, added("Thanks."), me, "replies")
+    expect(next[0]?.comment.authorId).toBe(other)
+    const paste = agentMetadata(next[0]!, "replies")
+    const agreed = paste.indexOf("Agreed.")
+    const thanks = paste.indexOf("Thanks.")
+    expect(agreed).toBeGreaterThan(-1)
+    expect(thanks).toBeGreaterThan(agreed)
+  })
+
+  it("pastes only the new face comment on Comments on my PRs", () => {
+    const cards = activeCommentsOnMyPrs(
+      [pr({ threads: [thread({ comments: [comment({ authorId: other, text: "Please fix this." })] })] })],
+      me,
+    )
+    const next = applyReply(cards, cards[0]!.key, added("Landed."), me, "active")
+    expect(next).toHaveLength(1)
+    expect(next[0]?.comment.text).toBe("Landed.")
+    const paste = agentMetadata(next[0]!, "comments")
+    expect(paste).toContain("Landed.")
+    expect(paste).not.toContain("Please fix this.")
+    expect(applyReply(cards, cards[0]!.key, added("Landed."), me, "unanswered")).toHaveLength(0)
+  })
+
+  it("drops a resolved thread from both Comments lists and from replies", () => {
+    const own = activeCommentsOnMyPrs(
+      [pr({ threads: [thread({ comments: [comment({ authorId: other, text: "Please fix this." })] })] })],
+      me,
+    )
+    const replies = commentReplies(
+      [
+        pr({
+          creatorId: other,
+          threads: [
+            thread({
+              id: 9,
+              comments: [
+                comment({ authorId: me, text: "Please keep returnUrl." }),
+                comment({ id: 2, authorId: other, text: "Agreed.", publishedAt: "2026-07-15T21:00:00Z" }),
+              ],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    const unanswered = unansweredComments(
+      [pr({ threads: [thread({ comments: [comment({ authorId: other, text: "Please fix this." })] })] })],
+      me,
+    )
+    expect(dropResolved(own, own[0]!.key)).toEqual([])
+    expect(dropResolved(unanswered, unanswered[0]!.key)).toEqual([])
+    expect(dropResolved(replies, replies[0]!.key)).toEqual([])
   })
 })
 

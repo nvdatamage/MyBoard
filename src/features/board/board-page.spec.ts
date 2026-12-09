@@ -4,8 +4,10 @@ import { BoardPage, boardTabs, tabReadyHoldMs } from "./board-page"
 import {
   emptyTabMessage,
   missingTokenMessage,
+  rejectedThreadsWriteMessage,
   rejectedTokenMessage,
   type CommentCard,
+  type DisplayComment,
   type PullRequestCard,
   type Result,
 } from "~/modules/board-policy/board-policy"
@@ -207,15 +209,16 @@ function phaseOne(board: BoardPayload, failedProjects: string[] = []): Result<Pu
   })
 }
 
-function phaseTwo(board: BoardPayload): Result<ThreadPhasePayload> {
+function phaseTwo(board: BoardPayload & { activeCommentsOnMyPrs?: CommentCard[] }): Result<ThreadPhasePayload> {
   return ok({
     unanswered: board.unanswered,
+    activeCommentsOnMyPrs: board.activeCommentsOnMyPrs ?? board.unanswered,
     replies: board.replies,
     errors: board.errors,
   })
 }
 
-function loaders(board: BoardPayload | (() => BoardPayload)) {
+function loaders(board: (BoardPayload & { activeCommentsOnMyPrs?: CommentCard[] }) | (() => BoardPayload)) {
   const current = () => (typeof board === "function" ? board() : board)
   return {
     loadPullRequests: async () => phaseOne(current()),
@@ -521,6 +524,7 @@ describe("board page", () => {
     second.resolve(
       ok({
         unanswered: [commentCard],
+        activeCommentsOnMyPrs: [commentCard],
         replies: [replyCard],
         errors: ["Could not read project Alpha."],
       }),
@@ -1018,7 +1022,7 @@ describe("board page", () => {
     const commentsFilters = document.querySelector('[role="tabpanel"]:not([hidden]) .tab-filters')
     expect(
       [...(commentsFilters?.querySelectorAll("label") ?? [])].map((node) => node.textContent?.replace(/\s+/g, " ").trim()),
-    ).toEqual(["Group by author", "Group by pull request"])
+    ).toEqual(["Include all active comments", "Group by author", "Group by pull request"])
     fireEvent.click(commentsAuthor)
     expect(screen.getByRole("heading", { name: "Riley Chen" })).toBeTruthy()
     fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
@@ -1361,4 +1365,476 @@ describe("board page", () => {
     expect(screen.queryByRole("button", { name: "Fetch problems" })).toBeNull()
     expect(document.querySelector(".banner")).toBeNull()
   })
+
+  it("puts Include all active comments first and only on Comments on my PRs", async () => {
+    const answered = commentWith("c-answered", "user-me", "Casey Nguyen", {
+      threadId: 99,
+      title: "Answered thread",
+      comment: {
+        authorId: "user-me",
+        authorName: "Casey Nguyen",
+        initials: "CN",
+        publishedAt: "4:00 PM CDT",
+        text: "Done.",
+        snippet: "Done.",
+      },
+    })
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          unanswered: [commentCard],
+          activeCommentsOnMyPrs: [commentCard, answered],
+          replies: [replyCard],
+          approved: [approvedCard],
+          team: [teamCard],
+        }),
+      ),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    const box = screen.getByRole("checkbox", { name: "Include all active comments" }) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    const labels = [...(document.querySelector('[role="tabpanel"]:not([hidden]) .tab-filters')?.querySelectorAll("label") ?? [])].map(
+      (node) => node.textContent?.replace(/\s+/g, " ").trim(),
+    )
+    expect(labels[0]).toBe("Include all active comments")
+    expect(screen.queryByText("Answered thread")).toBeNull()
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
+    fireEvent.click(box)
+    expect(screen.getByText("Answered thread")).toBeTruthy()
+    expect(screen.getByText("Done.")).toBeTruthy()
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("2")
+    fireEvent.click(box)
+    expect(screen.queryByText("Answered thread")).toBeNull()
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
+    fireEvent.click(box)
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitIdle()
+    expect((screen.getByRole("checkbox", { name: "Include all active comments" }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByText("Answered thread")).toBeTruthy()
+    for (const tab of ["Replies to my reviews", "Approved PRs", "Open PRs"]) {
+      fireEvent.click(screen.getByRole("tab", { name: tab }))
+      expect(screen.queryByRole("checkbox", { name: "Include all active comments" })).toBeNull()
+    }
+  })
+
+  it("starts Include all active comments unchecked again after the page remounts", async () => {
+    const view = render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all active comments" }))
+    view.unmount()
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect((screen.getByRole("checkbox", { name: "Include all active comments" }) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it("keeps Enter as a newline, ignores an empty reply, and posts from Reply", async () => {
+    const reply = vi.fn(async () => ok(postedReply("Landed.")))
+    const resolve = vi.fn(async () => ok(true as const))
+    render(() => BoardPage({ ...loaders(payload), replyToThread: reply, resolveThread: resolve }))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("article"))
+    const dialog = await screen.findByRole("dialog", { name: "Thread 12 on PR 1842" })
+    const area = screen.getByRole("textbox", { name: "Reply" }) as HTMLTextAreaElement
+    const replyButton = screen.getByRole("button", { name: "Reply" })
+    expect(area.placeholder).toBe("Start typing...")
+    expect(area.value).toBe("")
+    expect(dialog.querySelector(".modal-body")?.contains(area)).toBe(true)
+    expect(dialog.querySelector(".modal-body")?.contains(replyButton)).toBe(true)
+    expect(screen.getByRole("button", { name: "Resolve" }).classList.contains("close")).toBe(true)
+    expect(replyButton.classList.contains("close")).toBe(true)
+    fireEvent.keyDown(area, { key: "Enter" })
+    fireEvent.click(replyButton)
+    expect(reply).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalled()
+    fireEvent.input(area, { target: { value: "  Landed.  " } })
+    fireEvent.keyDown(area, { key: "Enter" })
+    expect(reply).not.toHaveBeenCalled()
+    fireEvent.click(replyButton)
+    await waitFor(() => expect(reply).toHaveBeenCalledWith({
+      project: "Beta",
+      repositoryId: "repo-api",
+      pullRequestId: 1842,
+      threadId: 12,
+      content: "Landed.",
+    }))
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it("places the composer after comments and before code on Comments on my PRs", async () => {
+    render(() =>
+      BoardPage({
+        ...loaders({
+          ...payload,
+          unanswered: [{ ...commentCard, fileRange: { path: "src/a.ts", startLine: 1, endLine: 1 } }],
+        }),
+        loadCode: async () =>
+          ok({
+            comments: [],
+            codeFailed: false,
+            code: { path: "src/a.ts", lines: [{ number: 1, text: "const x", highlighted: true }], truncated: false },
+          }),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("article"))
+    const dialog = await screen.findByRole("dialog", { name: "Thread 12 on PR 1842" })
+    await waitFor(() => expect(dialog.querySelector(".path")).toBeTruthy())
+    expect(follows(dialog.querySelector(".person"), dialog.querySelector("textarea"))).toBe(true)
+    expect(follows(dialog.querySelector("textarea"), dialog.querySelector(".path"))).toBe(true)
+    expect(follows(dialog.querySelector(".path"), dialog.querySelector("a"))).toBe(true)
+  })
+
+  it("places code, then comments, then the composer on Replies to my reviews", async () => {
+    render(() =>
+      BoardPage({
+        ...loaders({
+          ...payload,
+          replies: [{ ...replyCard, fileRange: { path: "src/a.ts", startLine: 1, endLine: 1 } }],
+        }),
+        loadCode: async () =>
+          ok({
+            comments: [],
+            codeFailed: false,
+            code: { path: "src/a.ts", lines: [{ number: 1, text: "const x", highlighted: true }], truncated: false },
+          }),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Replies to my reviews" }))
+    fireEvent.click(screen.getByRole("article"))
+    const dialog = await screen.findByRole("dialog", { name: "Thread 12 on PR 2001" })
+    await waitFor(() => expect(dialog.querySelector(".path")).toBeTruthy())
+    expect(follows(dialog.querySelector(".path"), dialog.querySelector(".person"))).toBe(true)
+    expect(follows(dialog.querySelector(".person"), dialog.querySelector("textarea"))).toBe(true)
+    expect(follows(dialog.querySelector("textarea"), dialog.querySelector("a"))).toBe(true)
+  })
+
+  it("drops the card and leaves the modal open when a reply is sent with the checkbox off", async () => {
+    const reply = vi.fn(async () => ok(postedReply("Landed.")))
+    render(() => BoardPage({ ...loaders(payload), replyToThread: reply }))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("article"))
+    const dialog = await screen.findByRole("dialog", { name: "Thread 12 on PR 1842" })
+    fireEvent.input(screen.getByRole("textbox", { name: "Reply" }), { target: { value: "Landed." } })
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    await waitFor(() => expect(dialog.textContent).toContain("Landed."))
+    expect(screen.queryByRole("article")).toBeNull()
+    expect(screen.getByRole("dialog", { name: "Thread 12 on PR 1842" })).toBeTruthy()
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("0")
+  })
+
+  it("keeps the new face when a reply is sent with Include all active comments checked", async () => {
+    const reply = vi.fn(async () => ok(postedReply("Landed.")))
+    render(() => BoardPage({ ...loaders(payload), replyToThread: reply }))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all active comments" }))
+    fireEvent.click(screen.getByRole("article"))
+    fireEvent.input(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Landed." } })
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    await waitFor(() => expect(screen.getByRole("article").textContent).toContain("Casey Nguyen"))
+    expect(screen.getByRole("article").textContent).toContain("Landed.")
+    expect(screen.getByRole("dialog", { name: "Thread 12 on PR 1842" })).toBeTruthy()
+  })
+
+  it("keeps the latest other person on the replies card after a reply", async () => {
+    const reply = vi.fn(async () => ok(postedReply("Thanks.")))
+    render(() => BoardPage({ ...loaders({ ...payload, replies: [replyCard] }), replyToThread: reply }))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Replies to my reviews" }))
+    fireEvent.click(screen.getByRole("article"))
+    fireEvent.input(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Thanks." } })
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Thread 12 on PR 2001" }).textContent).toContain("Thanks."))
+    expect(screen.getByRole("article").textContent).toContain("Riley Chen")
+    expect(screen.getByRole("article").textContent).toContain("Please keep returnUrl.")
+    expect(screen.getByRole("article").textContent).not.toContain("Thanks.")
+  })
+
+  it("closes the modal and drops the card when Resolve succeeds without posting", async () => {
+    const reply = vi.fn()
+    const resolve = vi.fn(async () => ok(true as const))
+    render(() => BoardPage({ ...loaders(payload), replyToThread: reply, resolveThread: resolve }))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("article"))
+    fireEvent.click(await screen.findByRole("button", { name: "Resolve" }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread 12 on PR 1842" })).toBeNull())
+    expect(screen.queryByRole("article")).toBeNull()
+    expect(reply).not.toHaveBeenCalled()
+    expect(resolve).toHaveBeenCalledWith({
+      project: "Beta",
+      repositoryId: "repo-api",
+      pullRequestId: 1842,
+      threadId: 12,
+    })
+  })
+
+  it("leaves the modal and card in place when a write fails", async () => {
+    const reply = vi.fn(async () => ({ ok: false as const, message: rejectedThreadsWriteMessage }))
+    render(() => BoardPage({ ...loaders(payload), replyToThread: reply }))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("article"))
+    fireEvent.input(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Landed." } })
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    expect(await screen.findByText(rejectedThreadsWriteMessage)).toBeTruthy()
+    expect(screen.getByRole("dialog", { name: "Thread 12 on PR 1842" })).toBeTruthy()
+    expect(screen.getByRole("article").textContent).toContain("Please keep returnUrl.")
+  })
+
+  it("leaves a later card open when an in-flight reply or resolve finishes", async () => {
+    const other = commentWith("c-other", "pat", "Pat Lee", {
+      pullRequestId: 1900,
+      threadId: 44,
+      title: "Other thread",
+      comment: {
+        authorId: "pat",
+        authorName: "Pat Lee",
+        initials: "PL",
+        publishedAt: "5:00 PM CDT",
+        text: "Second note.",
+        snippet: "Second note.",
+      },
+    })
+    const third = commentWith("c-third", "sam", "Sam Ortiz", {
+      pullRequestId: 1901,
+      threadId: 45,
+      title: "Third thread",
+      comment: {
+        authorId: "sam",
+        authorName: "Sam Ortiz",
+        initials: "SO",
+        publishedAt: "5:10 PM CDT",
+        text: "Third note.",
+        snippet: "Third note.",
+      },
+    })
+    let finishReply: (value: Result<DisplayComment>) => void = () => {}
+    let finishResolve: (value: Result<true>) => void = () => {}
+    const reply = vi.fn(
+      () =>
+        new Promise<Result<DisplayComment>>((resolve) => {
+          finishReply = resolve
+        }),
+    )
+    const resolve = vi.fn(
+      () =>
+        new Promise<Result<true>>((resolveThread) => {
+          finishResolve = resolveThread
+        }),
+    )
+    render(() =>
+      BoardPage({
+        ...loaders({
+          ...payload,
+          unanswered: [commentCard, other, third],
+          replies: [{ ...commentCard, title: "Reply thread" }],
+        }),
+        replyToThread: reply,
+        resolveThread: resolve,
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByText("Keep the return URL"))
+    fireEvent.input(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Landed." } })
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reply" }).hasAttribute("disabled")).toBe(true))
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread 12 on PR 1842" })).toBeNull())
+    fireEvent.click(screen.getByText("Other thread"))
+    expect(await screen.findByRole("dialog", { name: "Thread 44 on PR 1900" })).toBeTruthy()
+    finishReply(ok(postedReply("Landed.")))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reply" }).hasAttribute("disabled")).toBe(false))
+    const laterAfterReply = screen.getByRole("dialog", { name: "Thread 44 on PR 1900" })
+    expect(laterAfterReply.textContent).toContain("Second note.")
+    expect(laterAfterReply.textContent).not.toContain("Landed.")
+    expect(screen.queryByRole("dialog", { name: "Thread 12 on PR 1842" })).toBeNull()
+    expect(screen.queryByText("Keep the return URL")).toBeNull()
+    expect(screen.getByText("Other thread")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Replies to my reviews" }))
+    const replied = screen.getByRole("article")
+    expect(replied.textContent).toContain("Riley Chen")
+    expect(replied.textContent).toContain("Please keep returnUrl.")
+    expect(replied.textContent).not.toContain("Landed.")
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all active comments" }))
+    const activeFace = screen.getByText("Keep the return URL").closest("article")
+    expect(activeFace?.textContent).toContain("Casey Nguyen")
+    expect(activeFace?.textContent).toContain("Landed.")
+    expect(screen.getByRole("dialog", { name: "Thread 44 on PR 1900" }).textContent).not.toContain("Landed.")
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all active comments" }))
+    expect(screen.queryByText("Keep the return URL")).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread 44 on PR 1900" })).toBeNull())
+    fireEvent.click(screen.getByText("Third thread"))
+    fireEvent.click(await screen.findByRole("button", { name: "Resolve" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resolve" }).hasAttribute("disabled")).toBe(true))
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread 45 on PR 1901" })).toBeNull())
+    fireEvent.click(screen.getByText("Other thread"))
+    expect(await screen.findByRole("dialog", { name: "Thread 44 on PR 1900" })).toBeTruthy()
+    finishResolve(ok(true))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resolve" }).hasAttribute("disabled")).toBe(false))
+    const laterAfterResolve = screen.getByRole("dialog", { name: "Thread 44 on PR 1900" })
+    expect(laterAfterResolve.textContent).toContain("Second note.")
+    expect(screen.queryByRole("dialog", { name: "Thread 45 on PR 1901" })).toBeNull()
+    expect(screen.queryByText("Third thread")).toBeNull()
+    expect(screen.getByText("Other thread")).toBeTruthy()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all active comments" }))
+    expect(screen.queryByText("Third thread")).toBeNull()
+    expect(screen.getByText("Keep the return URL").closest("article")?.textContent).toContain("Landed.")
+    expect(screen.getByRole("dialog", { name: "Thread 44 on PR 1900" }).textContent).toContain("Second note.")
+  })
+
+  it("does not reopen a thread when an in-flight reply or resolve finishes after Close", async () => {
+    const other = commentWith("c-other", "pat", "Pat Lee", {
+      pullRequestId: 1900,
+      threadId: 44,
+      title: "Other thread",
+      comment: {
+        authorId: "pat",
+        authorName: "Pat Lee",
+        initials: "PL",
+        publishedAt: "5:00 PM CDT",
+        text: "Second note.",
+        snippet: "Second note.",
+      },
+    })
+    let finishReply: (value: Result<DisplayComment>) => void = () => {}
+    let finishResolve: (value: Result<true>) => void = () => {}
+    const reply = vi.fn(
+      () =>
+        new Promise<Result<DisplayComment>>((resolve) => {
+          finishReply = resolve
+        }),
+    )
+    const resolve = vi.fn(
+      () =>
+        new Promise<Result<true>>((resolveThread) => {
+          finishResolve = resolveThread
+        }),
+    )
+    render(() =>
+      BoardPage({
+        ...loaders({ ...payload, unanswered: [commentCard, other] }),
+        replyToThread: reply,
+        resolveThread: resolve,
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByText("Keep the return URL"))
+    fireEvent.input(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Landed." } })
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reply" }).hasAttribute("disabled")).toBe(true))
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Thread/ })).toBeNull())
+    finishReply(ok(postedReply("Landed.")))
+    await waitFor(() => expect(screen.queryByText("Keep the return URL")).toBeNull())
+    expect(screen.queryByRole("dialog", { name: /Thread/ })).toBeNull()
+    expect(screen.getByText("Other thread")).toBeTruthy()
+
+    fireEvent.click(screen.getByText("Other thread"))
+    fireEvent.click(await screen.findByRole("button", { name: "Resolve" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resolve" }).hasAttribute("disabled")).toBe(true))
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Thread/ })).toBeNull())
+    finishResolve(ok(true))
+    await waitFor(() => expect(screen.queryByText("Other thread")).toBeNull())
+    expect(screen.queryByRole("dialog", { name: /Thread/ })).toBeNull()
+  })
+
+  it("enables Reply and Resolve again when a write throws", async () => {
+    const reply = vi.fn(async () => {
+      throw new Error("network down")
+    })
+    const resolve = vi.fn(async () => {
+      throw new Error("network down")
+    })
+    function nextUnhandled() {
+      return new Promise<unknown>((done, reject) => {
+        const timer = setTimeout(() => reject(new Error("no unhandled rejection")), 2000)
+        process.once("unhandledRejection", (reason) => {
+          clearTimeout(timer)
+          done(reason)
+        })
+      })
+    }
+    render(() => BoardPage({ ...loaders(payload), replyToThread: reply, resolveThread: resolve }))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("article"))
+    fireEvent.input(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Landed." } })
+    const replyThrew = nextUnhandled()
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    await expect(replyThrew).resolves.toEqual(expect.any(Error))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reply" }).hasAttribute("disabled")).toBe(false))
+    expect(screen.getByRole("button", { name: "Resolve" }).hasAttribute("disabled")).toBe(false)
+    expect(screen.getByRole("dialog", { name: "Thread 12 on PR 1842" })).toBeTruthy()
+    expect(screen.getByRole("article").textContent).toContain("Please keep returnUrl.")
+
+    const resolveThrew = nextUnhandled()
+    fireEvent.click(screen.getByRole("button", { name: "Resolve" }))
+    await expect(resolveThrew).resolves.toEqual(expect.any(Error))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resolve" }).hasAttribute("disabled")).toBe(false))
+    expect(screen.getByRole("button", { name: "Reply" }).hasAttribute("disabled")).toBe(false)
+    expect(screen.getByRole("dialog", { name: "Thread 12 on PR 1842" })).toBeTruthy()
+    expect(screen.getByRole("article").textContent).toContain("Please keep returnUrl.")
+    expect(reply).toHaveBeenCalledTimes(1)
+    expect(resolve).toHaveBeenCalledTimes(1)
+  })
+
+  it("disables Reply and Resolve while a write is in flight", async () => {
+    let finish: (value: Result<DisplayComment>) => void = () => {}
+    const reply = vi.fn(
+      () =>
+        new Promise<Result<DisplayComment>>((resolve) => {
+          finish = resolve
+        }),
+    )
+    render(() => BoardPage({ ...loaders(payload), replyToThread: reply }))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("article"))
+    fireEvent.input(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Landed." } })
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reply" }).hasAttribute("disabled")).toBe(true))
+    expect(screen.getByRole("button", { name: "Resolve" }).hasAttribute("disabled")).toBe(true)
+    finish(ok(postedReply("Landed.")))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reply" }).hasAttribute("disabled")).toBe(false))
+  })
+
+  it("does not open the modal from Copy Agent Context", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("button", { name: "Copy Agent Context" }))
+    expect(screen.queryByRole("dialog", { name: /Thread/ })).toBeNull()
+  })
 })
+
+function postedReply(text: string): DisplayComment {
+  return {
+    authorId: "user-me",
+    authorName: "Casey Nguyen",
+    initials: "CN",
+    publishedAt: "4:30 PM CDT",
+    text,
+    snippet: text,
+  }
+}
+
+function follows(earlier: Element | null, later: Element | null): boolean {
+  if (!earlier || !later) return false
+  return Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING)
+}

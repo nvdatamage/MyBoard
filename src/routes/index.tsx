@@ -8,6 +8,8 @@ import {
   loadPullRequestsFn,
   loadThreadsFn,
   removeTeammateFn,
+  replyThreadFn,
+  resolveThreadFn,
   searchPeopleFn,
 } from "~/features/board/board-functions"
 
@@ -19,11 +21,15 @@ function IndexPage() {
   const searchPeople = useServerFn(searchPeopleFn)
   const addTeammate = useServerFn(addTeammateFn)
   const removeTeammate = useServerFn(removeTeammateFn)
+  const replyToThread = useServerFn(replyThreadFn)
+  const resolveThread = useServerFn(resolveThreadFn)
   return (
     <BoardPage
       loadPullRequests={(scope, includeTagged) => loadPullRequests({ data: { scope, includeTagged } })}
       loadThreads={(input) => loadThreads({ data: input })}
       loadCode={(input) => loadCode({ data: input })}
+      replyToThread={(input) => replyToThread({ data: input })}
+      resolveThread={(input) => resolveThread({ data: input })}
       listTeam={() => listTeam()}
       searchPeople={(query) => searchPeople({ data: { query } })}
       addTeammate={(person) => addTeammate({ data: person })}

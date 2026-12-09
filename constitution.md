@@ -4,7 +4,7 @@ This document is the source of truth for stack, architecture, and coding rules.
 
 ## 1. Product
 
-A local, read-only personal Azure DevOps board. One page, Approved PRs, Open PRs, Comments on my PRs, Replies to my reviews. Settings stay a header control. The refresh icon reloads the active tab. Opening the page reloads every tab. The process environment holds the token. The browser never sees it. The server reads Azure DevOps and may write only the roster file.
+A local personal Azure DevOps board. One page, Approved PRs, Open PRs, Comments on my PRs, Replies to my reviews. Settings stay a header control. The refresh icon reloads the active tab. Opening the page reloads every tab. The process environment holds the token. The browser never sees it. The server reads Azure DevOps and may write the roster file plus one text reply on an existing pull-request thread or mark that thread Resolved (`fixed`).
 
 ## 2. Tech Stack
 
@@ -38,7 +38,7 @@ A local, read-only personal Azure DevOps board. One page, Approved PRs, Open PRs
 
 ## 5. Trust
 
-The browser is untrusted with the token. The server stays read-only toward Azure DevOps. There is no sign-in screen and no second user. The identity that owns the token is the current user. The roster is a local file, not an Azure DevOps write.
+The browser is untrusted with the token. The server is not read-only toward Azure DevOps for one text reply on an existing pull-request thread or marking that thread Resolved (`fixed`). There is no sign-in screen and no second user. The identity that owns the token is the current user. The roster is a local file, not an Azure DevOps write.
 
 ## 6. What Not to Do
 
@@ -50,7 +50,7 @@ The browser is untrusted with the token. The server stays read-only toward Azure
 - Do not add CI, a hosted deploy, `vercel.json`, a deploy script, or a workflow.
 - Do not treat Nitro as a host. It is the local runtime only.
 - Do not give the token a `VITE_` prefix.
-- Do not vote, comment, resolve, or edit work items.
+- Do not vote, create a thread, edit or delete a comment, set a thread status other than Resolved (`fixed`), edit a work item, or push git.
 
 ## 7. Verification
 

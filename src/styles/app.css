@@ -759,6 +759,28 @@ article.card:hover {
   background: var(--card);
 }
 
+.reply {
+  width: 100%;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  font-family: inherit;
+  font-size: var(--text);
+  line-height: 1.5;
+  padding: var(--space-2);
+  resize: vertical;
+}
+
+.reply:focus-visible {
+  outline: var(--focus);
+  outline-offset: 2px;
+}
+
+.reply::placeholder {
+  color: color-mix(in srgb, var(--ink) 45%, #ffffff);
+}
+
 .code {
   margin: 0;
   max-width: 100%;

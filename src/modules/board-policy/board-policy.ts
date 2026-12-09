@@ -184,6 +184,17 @@ export const missingOrganizationMessage =
 export const rejectedTokenMessage =
   "The token was rejected. It needs Code (Read) and Work Items (Read) on that Azure DevOps organization."
 
+export const rejectedThreadsWriteMessage =
+  "The token was rejected. It needs Pull Request Threads (Read & Write) on that Azure DevOps organization."
+
+export const emptyReplyMessage = "Write a reply before sending."
+
+export const replyTooLongMessage = "A reply can be at most 20,000 characters."
+
+export const invalidThreadTargetMessage = "Pull request and thread ids must be integers."
+
+export const maxReplyCharacters = 20_000
+
 export const rejectedGraphTokenMessage =
   "The token was rejected. It needs Graph (Read) on that Azure DevOps organization."
 
@@ -377,7 +388,7 @@ function isBlocking(status: ThreadStatus | null): boolean {
   return status === "active" || status === "pending"
 }
 
-function toDisplay(comment: HumanComment): DisplayComment {
+export function displayComment(comment: HumanComment): DisplayComment {
   return {
     authorId: comment.authorId,
     authorName: comment.authorName,
@@ -420,8 +431,8 @@ function commentCard(pr: PullRequest, thread: PullRequestThread, shown: HumanCom
     isDraft: pr.isDraft,
     workItems: pr.workItems,
     adoUrl: threadUrl(pr.organization, pr.project, pr.repository, pr.id, thread.id),
-    comment: toDisplay(shown),
-    conversation: conversation.map(toDisplay),
+    comment: displayComment(shown),
+    conversation: conversation.map(displayComment),
     fileRange: thread.fileRange,
     lastMergeSourceCommit: pr.lastMergeSourceCommit,
     repositoryId: pr.repositoryId,
@@ -441,7 +452,7 @@ function latestOther(comments: HumanComment[], userId: string): HumanComment | u
   return undefined
 }
 
-export function unansweredComments(pullRequests: PullRequest[], userId: string): CommentCard[] {
+function ownOpenCommentCards(pullRequests: PullRequest[], userId: string, includeUserLast: boolean): CommentCard[] {
   const ranked: { at: string; card: CommentCard }[] = []
   for (const pr of pullRequests) {
     if (!isOpen(pr) || pr.creatorId !== userId) continue
@@ -450,11 +461,46 @@ export function unansweredComments(pullRequests: PullRequest[], userId: string):
       const humans = thread.comments
       if (!humans.some((comment) => comment.authorId !== userId)) continue
       const latest = latestHuman(humans)
-      if (!latest || latest.authorId === userId) continue
-      ranked.push({ at: latest.publishedAt, card: commentCard(pr, thread, latest, [latest]) })
+      if (!latest) continue
+      if (!includeUserLast && latest.authorId === userId) continue
+      const shown = includeUserLast ? latest : latestOther(humans, userId)
+      if (!shown) continue
+      ranked.push({ at: shown.publishedAt, card: commentCard(pr, thread, shown, humans) })
     }
   }
   return ranked.sort((a, b) => b.at.localeCompare(a.at)).map((item) => item.card)
+}
+
+export function unansweredComments(pullRequests: PullRequest[], userId: string): CommentCard[] {
+  return ownOpenCommentCards(pullRequests, userId, false)
+}
+
+export function activeCommentsOnMyPrs(pullRequests: PullRequest[], userId: string): CommentCard[] {
+  return ownOpenCommentCards(pullRequests, userId, true)
+}
+
+export type CommentListKind = "unanswered" | "active" | "replies"
+
+export function applyReply(
+  cards: CommentCard[],
+  key: string,
+  added: DisplayComment,
+  userId: string,
+  list: CommentListKind,
+): CommentCard[] {
+  return cards.flatMap((card) => {
+    if (card.key !== key) return [card]
+    const conversation = [...card.conversation, added]
+    const latest = conversation[conversation.length - 1] ?? added
+    if (list === "unanswered" && latest.authorId === userId) return []
+    const other = [...conversation].reverse().find((comment) => comment.authorId !== userId)
+    const comment = list === "replies" ? (other ?? card.comment) : latest
+    return [{ ...card, conversation, comment }]
+  })
+}
+
+export function dropResolved(cards: CommentCard[], key: string): CommentCard[] {
+  return cards.filter((card) => card.key !== key)
 }
 
 export function isApproved(pr: PullRequest): boolean {

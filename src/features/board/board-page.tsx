@@ -5,11 +5,14 @@ import { PullRequestCard } from "./pull-request-card"
 import { SettingsPanel, type RosterPerson, type SettingsPanelProps, type TeamListValue } from "./settings-panel"
 import type { PullRequestPhasePayload, PullRequestScope, ThreadPhasePayload } from "./load-board"
 import {
+  applyReply,
+  dropResolved,
   emptyTabMessage,
   type CodeContextInput,
   type CodeContextValue,
   type CodeWindow,
   type CommentCard as CommentCardModel,
+  type DisplayComment,
   type PullRequest,
   type PullRequestCard as PullRequestCardModel,
   type Result,
@@ -43,14 +46,24 @@ export type ThreadPhaseInput = {
   rosterError?: string
 }
 
+export type ThreadWriteInput = {
+  project: string
+  repositoryId: string
+  pullRequestId: number
+  threadId: number
+}
+
 export type BoardPageProps = {
   loadPullRequests: (scope?: PullRequestScope, includeTagged?: boolean) => Promise<Result<PullRequestPhasePayload>>
   loadThreads: (input: ThreadPhaseInput) => Promise<Result<ThreadPhasePayload>>
   loadCode?: (input: CodeContextInput) => Promise<Result<CodeContextValue>>
+  replyToThread?: (input: ThreadWriteInput & { content: string }) => Promise<Result<DisplayComment>>
+  resolveThread?: (input: ThreadWriteInput) => Promise<Result<true>>
 } & Partial<SettingsPanelProps>
 
 type TabLists = {
   unanswered?: CommentCardModel[]
+  activeCommentsOnMyPrs?: CommentCardModel[]
   approved?: PullRequestCardModel[]
   replies?: CommentCardModel[]
   team?: PullRequestCardModel[]
@@ -194,6 +207,9 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
   const [openOnlyMine, setOpenOnlyMine] = createSignal(false)
   const [openGroupByAuthor, setOpenGroupByAuthor] = createSignal(false)
   const [openTagged, setOpenTagged] = createSignal(false)
+  const [includeAllActive, setIncludeAllActive] = createSignal(false)
+  const [currentUserId, setCurrentUserId] = createSignal("")
+  const [writing, setWriting] = createSignal(false)
   let holdTimer: ReturnType<typeof setTimeout> | undefined
   let listed: TabLists = {}
 
@@ -232,7 +248,9 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
 
   function publishTab(tab: BoardTabId, next: TabLists, messages: string[]) {
     setLists((prev) => {
-      if (tab === "comments") return { ...prev, unanswered: next.unanswered }
+      if (tab === "comments") {
+        return { ...prev, unanswered: next.unanswered, activeCommentsOnMyPrs: next.activeCommentsOnMyPrs }
+      }
       if (tab === "approved") return { ...prev, approved: next.approved }
       if (tab === "team") return { ...prev, team: next.team, tagged: next.tagged }
       return { ...prev, replies: next.replies }
@@ -258,6 +276,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
       fail(first.message, captured === "full" ? undefined : captured)
       return
     }
+    setCurrentUserId(first.value.userId)
     const threadInput: ThreadPhaseInput = {
       userId: first.value.userId,
       pullRequests: first.value.pullRequests,
@@ -282,6 +301,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
       setLists((prev) => ({
         ...prev,
         unanswered: second.value.unanswered,
+        activeCommentsOnMyPrs: second.value.activeCommentsOnMyPrs,
         replies: second.value.replies,
       }))
       setErrors(second.value.errors)
@@ -359,9 +379,79 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
     setCodeFailed(result.value.codeFailed)
   }
 
+  function showWriteError(message: string) {
+    setErrors([message])
+    setNoticeOpen(true)
+  }
+
+  async function sendReply(content: string) {
+    const card = openCard()
+    const reply = props.replyToThread
+    const text = content.trim()
+    if (!card || !reply || writing() || !text) return
+    setWriting(true)
+    try {
+      const result = await reply({
+        project: card.project,
+        repositoryId: card.repositoryId,
+        pullRequestId: card.pullRequestId,
+        threadId: card.threadId,
+        content: text,
+      })
+      if (!result.ok) {
+        showWriteError(result.message)
+        return
+      }
+      const added = result.value
+      const userId = currentUserId()
+      const onReplies = selected() === "replies"
+      const updated = applyReply([card], card.key, added, userId, onReplies ? "replies" : "active")[0]
+      if (updated && openCard()?.key === card.key) setOpenCard(updated)
+      setLists((prev) => ({
+        ...prev,
+        unanswered: applyReply(prev.unanswered ?? [], card.key, added, userId, "unanswered"),
+        activeCommentsOnMyPrs: applyReply(prev.activeCommentsOnMyPrs ?? [], card.key, added, userId, "active"),
+        replies: applyReply(prev.replies ?? [], card.key, added, userId, "replies"),
+      }))
+    } finally {
+      setWriting(false)
+    }
+  }
+
+  async function sendResolve() {
+    const card = openCard()
+    const resolve = props.resolveThread
+    if (!card || !resolve || writing()) return
+    setWriting(true)
+    try {
+      const result = await resolve({
+        project: card.project,
+        repositoryId: card.repositoryId,
+        pullRequestId: card.pullRequestId,
+        threadId: card.threadId,
+      })
+      if (!result.ok) {
+        showWriteError(result.message)
+        return
+      }
+      const key = card.key
+      if (openCard()?.key === key) setOpenCard(null)
+      setLists((prev) => ({
+        ...prev,
+        unanswered: dropResolved(prev.unanswered ?? [], key),
+        activeCommentsOnMyPrs: dropResolved(prev.activeCommentsOnMyPrs ?? [], key),
+        replies: dropResolved(prev.replies ?? [], key),
+      }))
+    } finally {
+      setWriting(false)
+    }
+  }
+
   function commentCards(tab: BoardTabId): CommentCardModel[] {
     const current = lists()
-    return tab === "replies" ? (current.replies ?? []) : (current.unanswered ?? [])
+    if (tab === "replies") return current.replies ?? []
+    if (includeAllActive()) return current.activeCommentsOnMyPrs ?? []
+    return current.unanswered ?? []
   }
 
   function approvedCards(): PullRequestCardModel[] {
@@ -390,7 +480,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
   }
 
   function visibleCount(tab: BoardTabId): number {
-    if (tab === "comments") return lists().unanswered?.length ?? 0
+    if (tab === "comments") return commentCards("comments").length
     if (tab === "approved") return approvedCards().length
     if (tab === "team") return openCards().length
     return lists().replies?.length ?? 0
@@ -485,6 +575,16 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
             <div class="od-stack" role="tabpanel" hidden={selected() !== tab.id || undefined}>
               <Show when={tab.id === "comments" || tab.id === "replies"}>
                 <div class="tab-filters od-cluster">
+                  <Show when={tab.id === "comments"}>
+                    <label class="group-by-pr">
+                      <input
+                        type="checkbox"
+                        checked={includeAllActive()}
+                        onChange={(event) => setIncludeAllActive(event.currentTarget.checked)}
+                      />
+                      Include all active comments
+                    </label>
+                  </Show>
                   <label class="group-by-pr">
                     <input
                       type="checkbox"
@@ -675,7 +775,10 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
         code={code()}
         codeFailed={codeFailed()}
         codeFirst={selected() === "replies"}
+        writing={writing()}
         onClose={() => setOpenCard(null)}
+        onReply={(content) => void sendReply(content)}
+        onResolve={() => void sendResolve()}
       />
       <dialog
         class="modal"

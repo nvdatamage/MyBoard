@@ -68,7 +68,10 @@ function Harness(model: CommentCardModel = card) {
       },
       codeFailed: false,
       codeFirst: true,
+      writing: false,
       onClose: () => setOpen(null),
+      onReply: () => {},
+      onResolve: () => {},
     }),
   ]
 }
@@ -170,7 +173,10 @@ describe("comment card", () => {
         code: { path: "src/auth.ts", truncated: false, lines: [{ number: 1, text: "# heading", highlighted: true }] },
         codeFailed: false,
         codeFirst: true,
+        writing: false,
         onClose: () => {},
+        onReply: () => {},
+        onResolve: () => {},
       }),
     )
     const line = document.querySelector("pre.code span")

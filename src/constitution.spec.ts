@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 const productSentence =
-  "A local, read-only personal Azure DevOps board. One page, Approved PRs, Open PRs, Comments on my PRs, Replies to my reviews. Settings stay a header control. The refresh icon reloads the active tab. Opening the page reloads every tab. The process environment holds the token. The browser never sees it. The server reads Azure DevOps and may write only the roster file."
+  "A local personal Azure DevOps board. One page, Approved PRs, Open PRs, Comments on my PRs, Replies to my reviews. Settings stay a header control. The refresh icon reloads the active tab. Opening the page reloads every tab. The process environment holds the token. The browser never sees it. The server reads Azure DevOps and may write the roster file plus one text reply on an existing pull-request thread or mark that thread Resolved (`fixed`)."
 
 describe("constitution product sentence", () => {
   it("names the four tabs in section 1", () => {
@@ -17,5 +17,15 @@ describe("GETTING_STARTED PAT scopes", () => {
   it("lists Graph (Read) for Settings teammate search", () => {
     const text = readFileSync(join(process.cwd(), "GETTING_STARTED.md"), "utf8")
     expect(text).toContain("Also needed for Settings teammate search: **Identity (Read)** and **Graph (Read)**")
+  })
+
+  it("names Pull Request Threads (Read & Write) and keeps the read scopes", () => {
+    const text = readFileSync(join(process.cwd(), "GETTING_STARTED.md"), "utf8")
+    expect(text).toContain("**Pull Request Threads (Read & Write)**")
+    expect(text).toContain("**Code (Read)**")
+    expect(text).toContain("**Work Items (Read)**")
+    expect(text).toContain("If Azure DevOps rejects the token, the board says it needs Code (Read) and Work Items (Read) on that organization.")
+    expect(text).not.toContain("does not write to Azure DevOps")
+    expect(text).toContain("| Node | 26 (developed on 26.15.0) |")
   })
 })

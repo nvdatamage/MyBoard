@@ -2,7 +2,7 @@
 
 This file is the install script. Humans follow it in order. Agents follow the **Agent contract**, then the same steps. When this file and `README.md` disagree, this file wins for how to run the app.
 
-The board is a local, read-only personal Azure DevOps view. It serves at **http://localhost:10001/**. The token never goes to the browser. Do not use `npm` or `yarn`. Do not give secrets a `VITE_` prefix. Do not commit `.env`.
+The board is a local personal Azure DevOps view. It serves at **http://localhost:10001/**. The token never goes to the browser. The server may post one text reply on an existing pull-request thread or mark that thread Resolved (`fixed`). Do not use `npm` or `yarn`. Do not give secrets a `VITE_` prefix. Do not commit `.env`.
 
 Commands below are **bash / zsh** and **PowerShell 7+ (`pwsh`)**. `pnpm`, `node`, `git`, and `openspec` (once installed) are the same in both once they are on `PATH`. Copy, env load, the port check, and the pnpm and OpenSpec standalone installers differ.
 
@@ -153,10 +153,9 @@ Create a Personal Access Token in Azure DevOps: User settings → Personal acces
 - Scopes, minimum:
   - **Code (Read)** — pull requests and file snippets
   - **Work Items (Read)** — linked work items on those PRs
+  - **Pull Request Threads (Read & Write)** — reply on an existing thread and mark it Resolved
 - Also needed for Settings teammate search: **Identity (Read)** and **Graph (Read)**
 - Listing org projects uses the same token; if project list fails, add **Project and Team (Read)**
-
-Do not grant write, vote, or work-item edit. This app does not write to Azure DevOps except a local roster file under `data/` (gitignored).
 
 Put both values in `.env`:
 

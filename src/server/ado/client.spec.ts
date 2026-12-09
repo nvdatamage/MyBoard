@@ -2,9 +2,13 @@ import { beforeEach, describe, expect, it } from "vitest"
 import {
   buildBoard,
   codeSelectionFailedMessage,
+  emptyReplyMessage,
+  maxReplyCharacters,
   missingTokenMessage,
   rejectedGraphTokenMessage,
+  rejectedThreadsWriteMessage,
   rejectedTokenMessage,
+  replyTooLongMessage,
   rosterReadFailureMessage,
 } from "~/modules/board-policy/board-policy"
 import {
@@ -814,5 +818,144 @@ describe("ADO reader", () => {
     expect(result.value.teammateIds).toEqual([])
     expect(seen.some((url) => url.includes(`searchCriteria.creatorId=${me}`))).toBe(false)
     expect(seen.some((url) => url.includes(`searchCriteria.reviewerId=${me}`))).toBe(true)
+  })
+})
+
+describe("pull request thread writes", () => {
+  const target = {
+    project: "Beta",
+    repositoryId: "repo-api",
+    pullRequestId: 1842,
+    threadId: 12,
+  }
+
+  function postedComment(extra: Record<string, unknown> = {}) {
+    return {
+      id: 9,
+      content: "Landed.",
+      publishedDate: "2026-07-15T21:00:00Z",
+      commentType: 1,
+      author: {
+        id: me,
+        displayName: "Casey Nguyen",
+        imageUrl: "https://dev.azure.com/example/_apis/GraphProfile/MemberAvatars/casey",
+      },
+      authorization: fakeToken,
+      ...extra,
+    }
+  }
+
+  function recordingFetch(response: Response) {
+    const calls: { url: string; method: string; body: string; headers: Headers }[] = []
+    const fetchImpl = async (input: string, init?: RequestInit) => {
+      calls.push({
+        url: input,
+        method: init?.method ?? "GET",
+        body: typeof init?.body === "string" ? init.body : "",
+        headers: new Headers(init?.headers),
+      })
+      return response
+    }
+    return { calls, fetchImpl }
+  }
+
+  function assertClean(value: unknown) {
+    const text = JSON.stringify(value)
+    expect(text.includes(fakeToken)).toBe(false)
+    expect(text.toLowerCase().includes("authorization")).toBe(false)
+    expect(text.includes("Basic ")).toBe(false)
+  }
+
+  it("posts trimmed text and maps the comment without the token", async () => {
+    const { calls, fetchImpl } = recordingFetch(jsonResponse(postedComment()))
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      fetch: fetchImpl,
+    })
+    const result = await reader.replyToThread({ ...target, content: "  Landed.  " })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.method).toBe("POST")
+    expect(calls[0]?.url).toBe(
+      "https://dev.azure.com/example/Beta/_apis/git/repositories/repo-api/pullRequests/1842/threads/12/comments?api-version=7.1",
+    )
+    expect(JSON.parse(calls[0]?.body ?? "")).toEqual({ content: "Landed.", commentType: 1 })
+    expect(calls[0]?.headers.get("content-type")).toBe("application/json")
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.text).toBe("Landed.")
+    expect(result.value.authorName).toBe("Casey Nguyen")
+    expect(result.value.publishedAt).toBe("4:00 PM CDT")
+    expect(result.value.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
+    assertClean(result)
+  })
+
+  it("patches fixed and no other fields", async () => {
+    const { calls, fetchImpl } = recordingFetch(jsonResponse({ status: "fixed", token: fakeToken }))
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      fetch: fetchImpl,
+    })
+    const result = await reader.resolveThread(target)
+    expect(result).toEqual({ ok: true, value: true })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.method).toBe("PATCH")
+    expect(calls[0]?.url).toBe(
+      "https://dev.azure.com/example/Beta/_apis/git/repositories/repo-api/pullRequests/1842/threads/12?api-version=7.1",
+    )
+    expect(JSON.parse(calls[0]?.body ?? "")).toEqual({ status: "fixed" })
+    expect(Object.keys(JSON.parse(calls[0]?.body ?? ""))).toEqual(["status"])
+    assertClean(result)
+  })
+
+  it("does not fetch an empty or over-length reply", async () => {
+    let called = false
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      fetch: async () => {
+        called = true
+        return jsonResponse({})
+      },
+    })
+    expect(await reader.replyToThread({ ...target, content: "  \n  " })).toEqual({
+      ok: false,
+      message: emptyReplyMessage,
+    })
+    expect(await reader.replyToThread({ ...target, content: "a".repeat(maxReplyCharacters + 1) })).toEqual({
+      ok: false,
+      message: replyTooLongMessage,
+    })
+    expect(called).toBe(false)
+    const boundary = recordingFetch(jsonResponse(postedComment({ content: "a".repeat(maxReplyCharacters) })))
+    const allowed = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      fetch: boundary.fetchImpl,
+    })
+    const result = await allowed.replyToThread({ ...target, content: "a".repeat(maxReplyCharacters) })
+    expect(boundary.calls).toHaveLength(1)
+    expect(result.ok).toBe(true)
+  })
+
+  it("uses the threads write message on 403 and the rejected-token message on 401", async () => {
+    const forbidden = recordingFetch(jsonResponse({ message: fakeToken }, { status: 403 }))
+    const denied = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      fetch: forbidden.fetchImpl,
+    })
+    const forbiddenResult = await denied.replyToThread({ ...target, content: "Landed." })
+    expect(forbiddenResult).toEqual({ ok: false, message: rejectedThreadsWriteMessage })
+    assertClean(forbiddenResult)
+    const unauthorized = recordingFetch(jsonResponse({ message: fakeToken }, { status: 401 }))
+    const rejected = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      fetch: unauthorized.fetchImpl,
+    })
+    const rejectedResult = await rejected.resolveThread(target)
+    expect(rejectedResult).toEqual({ ok: false, message: rejectedTokenMessage })
+    assertClean(rejectedResult)
   })
 })
