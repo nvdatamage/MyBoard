@@ -73,6 +73,7 @@ export const pullRequestInput = z.object({
   repositoryId: z.string(),
   createdAt: z.string(),
   lastMergeSourceCommit: z.string().optional(),
+  hasMergeConflicts: z.boolean(),
   reviewers: z.array(reviewerInput),
   threads: z.array(threadInput),
   workItems: z.array(workItemInput),

@@ -13,7 +13,7 @@ import {
 export function PullRequestCard(props: { card: PullRequestCardModel; tab: AgentMetadataTab }): JSX.Element {
   function openUnlessLink(event: MouseEvent | KeyboardEvent) {
     const target = event.target
-    if (target instanceof Element && target.closest("a, .copy-meta")) return
+    if (target instanceof Element && target.closest("a, .copy-meta, .merge-conflicts")) return
     if ("key" in event && event.key !== "Enter" && event.key !== " ") return
     if ("key" in event) event.preventDefault()
     window.open(props.card.adoUrl, "_blank", "noopener")
@@ -49,15 +49,24 @@ export function PullRequestCard(props: { card: PullRequestCardModel; tab: AgentM
         {(description) => <RichPreview body={description()} clamp />}
       </Show>
       <WorkItems workItems={props.card.workItems} />
-      <Show when={props.card.author}>
-        {(author) => (
-          <div class="who">
-            <AuthorAvatar name={author().name} initials={author().initials} imageUrl={author().imageUrl} />
-            <div class="who-meta">
-              <p class="name">{author().name}</p>
-            </div>
-          </div>
-        )}
+      <Show when={props.card.author || props.card.hasMergeConflicts}>
+        <div class="who who-footer">
+          <Show when={props.card.author}>
+            {(author) => (
+              <>
+                <AuthorAvatar name={author().name} initials={author().initials} imageUrl={author().imageUrl} />
+                <div class="who-meta">
+                  <p class="name">{author().name}</p>
+                </div>
+              </>
+            )}
+          </Show>
+          <Show when={props.card.hasMergeConflicts}>
+            <p class="merge-conflicts">
+              <span class="merge-conflicts-mark">!</span> *Has merge conflicts
+            </p>
+          </Show>
+        </div>
       </Show>
     </article>
   )

@@ -65,6 +65,7 @@ function pr(partial: Partial<PullRequest> = {}): PullRequest {
     repositoryId: partial.repositoryId ?? "repo-api",
     createdAt: partial.createdAt ?? "2026-07-01T12:00:00Z",
     lastMergeSourceCommit: partial.lastMergeSourceCommit,
+    hasMergeConflicts: partial.hasMergeConflicts ?? false,
     reviewers: partial.reviewers ?? [],
     threads: partial.threads ?? [],
     workItems: partial.workItems ?? [],
@@ -338,6 +339,17 @@ describe("approved pull requests", () => {
     expect(cards[0]?.author).toBeUndefined()
     expect(cards[0]?.creatorName).toBe("Casey Nguyen")
   })
+
+  it("sets hasMergeConflicts from the pull request", () => {
+    const conflicted = approvedPullRequests(
+      [pr({ hasMergeConflicts: true, reviewers: requiredApproved })],
+      me,
+    )
+    const clear = approvedPullRequests([pr({ reviewers: requiredApproved })], me)
+    expect(conflicted[0]?.hasMergeConflicts).toBe(true)
+    expect(conflicted[0]?.author).toBeUndefined()
+    expect(clear[0]?.hasMergeConflicts).toBe(false)
+  })
 })
 
 describe("pending reviews", () => {
@@ -373,6 +385,7 @@ describe("team pull requests", () => {
       initials: "PL",
       imageUrl: "https://example.test/pat.png",
     })
+    expect(cards[0]?.hasMergeConflicts).toBe(false)
   })
 
   it("includes a draft", () => {
@@ -399,6 +412,16 @@ describe("team pull requests", () => {
   it("records that a teammate created the pull request", () => {
     const cards = teamPullRequests([pr({ creatorId: teammate, creatorName: "Pat Lee" })], me, [teammate])
     expect(cards[0]?.createdByCurrentUser).toBe(false)
+  })
+
+  it("sets hasMergeConflicts on the open pull request card", () => {
+    const cards = teamPullRequests(
+      [pr({ creatorId: teammate, hasMergeConflicts: true })],
+      me,
+      [teammate],
+    )
+    expect(cards[0]?.hasMergeConflicts).toBe(true)
+    expect(cards[0]?.author).toBeTruthy()
   })
 
   it("omits an outside creator who has a teammate reviewer", () => {
@@ -508,6 +531,7 @@ describe("paste fields", () => {
     expect(cards[0]?.description).toBe("")
     expect(cards[0]?.threadStatus).toBe("active")
     expect(cards[0]?.creatorName).toBe("")
+    expect(cards[0]).not.toHaveProperty("hasMergeConflicts")
   })
 
   it("keeps the repository name on a pull request card when it matches the project", () => {

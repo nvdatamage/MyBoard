@@ -23,6 +23,7 @@ function pullRequest(partial: Partial<PullRequest> = {}): PullRequest {
     repository: "api",
     repositoryId: "repo-api",
     createdAt: "2026-07-01T12:00:00Z",
+    hasMergeConflicts: false,
     reviewers: requiredApproved,
     threads: [
       {

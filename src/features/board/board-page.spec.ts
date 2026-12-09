@@ -62,6 +62,7 @@ const approvedCard: PullRequestCard = {
   creatorId: "user-me",
   creatorName: "Casey Nguyen",
   createdByCurrentUser: true,
+  hasMergeConflicts: false,
 }
 
 const teammateApprovedCard: PullRequestCard = {
@@ -77,6 +78,7 @@ const teammateApprovedCard: PullRequestCard = {
   creatorId: "user-pat",
   creatorName: "Pat Lee",
   createdByCurrentUser: false,
+  hasMergeConflicts: false,
 }
 
 const taggedCard: PullRequestCard = {
@@ -92,6 +94,7 @@ const taggedCard: PullRequestCard = {
   creatorId: "user-outside",
   creatorName: "Riley Chen",
   createdByCurrentUser: false,
+  hasMergeConflicts: false,
   author: {
     name: "Riley Chen",
     initials: "RC",
@@ -139,6 +142,7 @@ const mineOpenCard: PullRequestCard = {
   creatorId: "user-me",
   creatorName: "Casey Nguyen",
   createdByCurrentUser: true,
+  hasMergeConflicts: false,
   author: {
     name: "Casey Nguyen",
     initials: "CN",
@@ -158,6 +162,7 @@ const teamCard: PullRequestCard = {
   creatorId: "user-pat",
   creatorName: "Pat Lee",
   createdByCurrentUser: false,
+  hasMergeConflicts: false,
   author: {
     name: "Pat Lee",
     initials: "PL",

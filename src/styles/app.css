@@ -55,6 +55,7 @@
   --link: #563373;
   --tab: color-mix(in srgb, #A491B3 18%, #ffffff);
   --mark: #fff3a0;
+  --conflict: #c62828;
   --on-avatar: #ffffff;
   --dim: rgba(0, 0, 0, 0.25);
   --text: 20px;
@@ -448,6 +449,8 @@ h3 {
 
 article.card {
   cursor: pointer;
+  display: flex;
+  flex-direction: column;
 }
 
 a.card:hover,
@@ -563,6 +566,32 @@ article.card:hover {
   column-gap: 12px;
   align-items: center;
   min-width: 0;
+}
+
+.who-footer {
+  display: flex;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  margin-top: auto;
+}
+
+.who-footer .who-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.merge-conflicts {
+  margin-left: auto;
+  flex: none;
+  color: var(--conflict);
+  font-weight: bold;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.merge-conflicts-mark {
+  margin-right: 6px;
 }
 
 .who-meta {

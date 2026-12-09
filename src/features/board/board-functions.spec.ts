@@ -17,6 +17,7 @@ const mapped = {
   repositoryId: "repo-api",
   createdAt: "2026-07-01T12:00:00Z",
   lastMergeSourceCommit: "abc123",
+  hasMergeConflicts: false,
   reviewers: [{ id: "rev-1", vote: 10, isRequired: true, hasDeclined: false }],
   threads: [
     {

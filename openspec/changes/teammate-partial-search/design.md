@@ -27,7 +27,7 @@ Jet proved IMS General is exact-only on this PAT, IMS tweaks returned 0, and Ide
 
 ## Decisions
 
-1. **Match mode is case-insensitive prefix on whitespace-separated display-name tokens**, including last names (`Cal` matches Calvin, Caleb, and Calhoun). Whole-string-only prefix would miss given names when ADO stores `Smith, Madison`. Substring is out of scope.
+1. **Match mode is case-insensitive prefix on whitespace-separated and comma-separated display-name tokens**, including last names (`Cal` matches Calvin, Caleb, and Calhoun). Whole-string-only prefix would miss given names when ADO stores `Smith, Madison`. Substring is out of scope.
 2. **Keep account name and unique name** on the same search. If a DisplayName-only query would drop those, keep a General (or equivalent) query in the mix or merge results, still cap 20.
 3. **Graph users on the server.** `GET /_apis/graph/users` already returned 200 with this PAT and ignores the query string. Cache pages in process memory (walk continuation until the cache is complete or until 20 prefix matches are filled). Filter display-name tokens (and account/mail local-part if present on the Graph user) with the same case-insensitive prefix rules. Return at most 20 people. Do not put the list in the browser. Constitution stays read-only toward Azure DevOps. Do not edit GETTING_STARTED unless a new scope is actually required (this PAT already reads Graph users).
 4. **Keep live `onInput`, generation guard, cap 20, group drop, hide saved/self.** Do not add debounce unless the cache fill forces it.

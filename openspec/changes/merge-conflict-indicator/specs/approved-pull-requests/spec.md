@@ -20,3 +20,41 @@ Each card SHALL be an article. It SHALL show the pull request number, title, pro
 #### Scenario: Approved PRs without conflicts
 - **WHEN** Approved PRs shows a pull request whose merge status is not conflicts
 - **THEN** the card does not show `*Has merge conflicts` and still shows no creator name or creator icon
+
+### Requirement: Card opens the pull request
+Activating a card, other than its copy control, a link inside the description, or the merge-conflict mark, SHALL open that pull request in Azure DevOps in a new browser tab. The tab SHALL NOT open a modal. Activating the copy control SHALL NOT open the pull request. The merge-conflict mark SHALL NOT open a tab or a modal.
+
+#### Scenario: Activate a card
+- **WHEN** the user activates a card outside the copy control, a link inside the description, or the merge-conflict mark
+- **THEN** the pull request opens in a new browser tab and no modal appears
+
+#### Scenario: Copy control
+- **WHEN** the user activates the copy control
+- **THEN** no new browser tab opens
+
+#### Scenario: Conflict mark
+- **WHEN** the user activates the merge-conflict mark
+- **THEN** no new browser tab opens
+
+### Requirement: No pull-request text link
+An Approved PRs card SHALL NOT include the text "Open this pull request in Azure DevOps". Activating the card, other than its copy control, a link inside the description, or the merge-conflict mark, SHALL open that pull request in a new browser tab and SHALL NOT open a modal. Activating a link inside the description SHALL NOT open the pull request from the card. Activating the copy control SHALL NOT open the pull request. Activating the merge-conflict mark SHALL NOT open the pull request from the card.
+
+#### Scenario: No text link
+- **WHEN** the tab shows a pull request
+- **THEN** the card does not show "Open this pull request in Azure DevOps"
+
+#### Scenario: Activate the card
+- **WHEN** the user activates the card outside the copy control, a link inside the description, or the merge-conflict mark
+- **THEN** the pull request opens in a new browser tab and no modal appears
+
+#### Scenario: Description link
+- **WHEN** the user activates a link inside the description
+- **THEN** that activation does not open the pull request from the card
+
+#### Scenario: Copy control
+- **WHEN** the user activates the copy control
+- **THEN** no new browser tab opens
+
+#### Scenario: Conflict mark
+- **WHEN** the user activates the merge-conflict mark
+- **THEN** no new browser tab opens

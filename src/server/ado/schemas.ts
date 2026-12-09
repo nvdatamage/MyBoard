@@ -30,6 +30,26 @@ export const identitySearchItemSchema = z
   })
   .passthrough()
 
+export const graphUserSchema = z
+  .object({
+    descriptor: z.string().optional(),
+    displayName: z.string().optional(),
+    mailAddress: z.string().optional(),
+    principalName: z.string().optional(),
+    directoryAlias: z.string().optional(),
+    subjectKind: z.string().optional(),
+    originId: z.string().optional(),
+    id: z.string().optional(),
+    isContainer: z.boolean().optional(),
+  })
+  .passthrough()
+
+export const graphStorageKeySchema = z
+  .object({
+    value: z.string().optional(),
+  })
+  .passthrough()
+
 export const projectSchema = z
   .object({
     id: z.string().optional(),
@@ -79,6 +99,7 @@ export const pullRequestSchema = z
       .optional(),
     reviewers: z.array(reviewerSchema).optional(),
     lastMergeSourceCommit: commit.optional(),
+    mergeStatus: z.union([z.string(), z.number()]).nullish(),
   })
   .passthrough()
 

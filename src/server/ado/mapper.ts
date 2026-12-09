@@ -30,6 +30,12 @@ function mapPrStatus(value: unknown): PullRequest["status"] {
   return "active"
 }
 
+function mapHasMergeConflicts(value: unknown): boolean {
+  if (value === undefined || value === null || value === "") return false
+  const text = String(value).toLowerCase()
+  return text === "2" || text === "conflicts"
+}
+
 function isTextComment(commentType: unknown): boolean {
   if (commentType === undefined || commentType === null) return true
   if (commentType === 1) return true
@@ -143,6 +149,7 @@ export function mapPullRequest(input: {
     repositoryId: raw.repository?.id ?? repository,
     createdAt: raw.creationDate ?? "",
     lastMergeSourceCommit: raw.lastMergeSourceCommit?.commitId,
+    hasMergeConflicts: mapHasMergeConflicts(raw.mergeStatus),
     reviewers: mapReviewers(raw.reviewers),
     threads: input.threads.map(mapThread),
     workItems: input.workItems,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { mapHumanComments, mapPullRequest, mapReviewers, mapThread, mapThreadStatus, workItemProjectFromUrl } from "./mapper"
-import { threadSchema, type AdoPullRequest, type AdoThread } from "./schemas"
+import { pullRequestSchema, threadSchema, type AdoPullRequest, type AdoThread } from "./schemas"
 
 describe("mapper", () => {
   it("accepts null thread context from Azure DevOps", () => {
@@ -101,6 +101,90 @@ describe("mapper", () => {
     }
     const mapped = mapPullRequest({ pullRequest, project: "Platform", organization: "example", threads: [], workItems: [] })
     expect(mapped.description).toBe("## Summary\n\nShips the fix")
+  })
+
+  it("sets hasMergeConflicts only for mergeStatus conflicts or 2", () => {
+    const base: AdoPullRequest = {
+      pullRequestId: 9,
+      title: "Title",
+      createdBy: { id: "me" },
+      repository: { id: "repo", name: "api", project: { name: "Platform" } },
+    }
+    const conflictsOf = (mergeStatus: AdoPullRequest["mergeStatus"]) =>
+      mapPullRequest({
+        pullRequest: { ...base, mergeStatus },
+        project: "Platform",
+        organization: "example",
+        threads: [],
+        workItems: [],
+      }).hasMergeConflicts
+
+    expect(conflictsOf(2)).toBe(true)
+    expect(conflictsOf("conflicts")).toBe(true)
+    expect(conflictsOf(undefined)).toBe(false)
+    expect(conflictsOf(null)).toBe(false)
+    expect(conflictsOf(0)).toBe(false)
+    expect(conflictsOf(1)).toBe(false)
+    expect(conflictsOf(3)).toBe(false)
+    expect(conflictsOf(4)).toBe(false)
+    expect(conflictsOf(5)).toBe(false)
+    expect(conflictsOf("notSet")).toBe(false)
+    expect(conflictsOf("succeeded")).toBe(false)
+    expect(conflictsOf("queued")).toBe(false)
+    expect(conflictsOf("failure")).toBe(false)
+    expect(conflictsOf("rejectedByPolicy")).toBe(false)
+    expect(
+      mapPullRequest({ pullRequest: base, project: "Platform", organization: "example", threads: [], workItems: [] })
+        .hasMergeConflicts,
+    ).toBe(false)
+  })
+
+  it("parses omitted and null mergeStatus on the pull request schema", () => {
+    const base = { pullRequestId: 9, title: "Title" }
+    expect(pullRequestSchema.parse(base).mergeStatus).toBeUndefined()
+    expect(pullRequestSchema.parse({ ...base, mergeStatus: null }).mergeStatus).toBeNull()
+    expect(pullRequestSchema.parse({ ...base, mergeStatus: "conflicts" }).mergeStatus).toBe("conflicts")
+    expect(pullRequestSchema.parse({ ...base, mergeStatus: 2 }).mergeStatus).toBe(2)
+  })
+
+  it("does not put hasMergeConflicts on mapped thread comments", () => {
+    const pullRequest: AdoPullRequest = {
+      pullRequestId: 9,
+      title: "Title",
+      mergeStatus: "conflicts",
+      createdBy: { id: "me" },
+      repository: { id: "repo", name: "api", project: { name: "Platform" } },
+    }
+    const thread: AdoThread = {
+      id: 12,
+      status: "active",
+      comments: [
+        {
+          id: 1,
+          content: "hello",
+          publishedDate: "2026-07-15T20:00:00Z",
+          commentType: "text",
+          author: { id: "a", displayName: "A" },
+        },
+      ],
+    }
+    const mapped = mapPullRequest({
+      pullRequest,
+      project: "Platform",
+      organization: "example",
+      threads: [thread],
+      workItems: [],
+    })
+    expect(mapped.hasMergeConflicts).toBe(true)
+    expect(mapped.threads[0]?.comments[0]).toEqual({
+      id: 1,
+      authorId: "a",
+      authorName: "A",
+      imageUrl: undefined,
+      publishedAt: "2026-07-15T20:00:00Z",
+      text: "hello",
+    })
+    expect(mapped.threads[0]?.comments[0]).not.toHaveProperty("hasMergeConflicts")
   })
 
   it("maps numeric pull request statuses the same way as the named strings", () => {

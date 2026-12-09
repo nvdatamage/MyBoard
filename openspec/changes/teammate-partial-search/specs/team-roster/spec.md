@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Search people
-A query of at least two characters SHALL search example users by display name, account name, or unique name. Groups SHALL NOT appear. The search SHALL run on the server with the existing token. The browser SHALL NOT receive the token. A shorter query SHALL NOT call Azure DevOps. Display-name matching SHALL be case-insensitive prefix matching on each whitespace-separated token of the display name, so a query that is a prefix of a given name or a last name SHALL return that person.
+A query of at least two characters SHALL search example users by display name, account name, or unique name. Groups SHALL NOT appear. The search SHALL run on the server with the existing token. The browser SHALL NOT receive the token. A shorter query SHALL NOT call Azure DevOps. Display-name matching SHALL be case-insensitive prefix matching on each whitespace-separated and comma-separated token of the display name, so a query that is a prefix of a given name or a last name SHALL return that person.
 
 #### Scenario: Two characters
 - **WHEN** the user searches for a two-character name

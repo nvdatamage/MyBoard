@@ -4,6 +4,7 @@ import {
   missingOrganizationMessage,
   missingTokenMessage,
   projectFailureMessage,
+  rejectedGraphTokenMessage,
   rejectedTokenMessage,
   rosterReadFailureMessage,
   type CodeContextInput,
@@ -17,7 +18,8 @@ import { mapPullRequest, mapThread, mapWorkItem, mapWorkItemRefs, workItemProjec
 import {
   collectionSchema,
   connectionDataSchema,
-  identitySearchItemSchema,
+  graphStorageKeySchema,
+  graphUserSchema,
   itemContentSchema,
   iterationSchema,
   projectSchema,
@@ -29,6 +31,7 @@ import {
 } from "./schemas"
 
 export const apiVersion = "7.1"
+export const graphApiVersion = "7.1-preview.1"
 export const projectConcurrency = 4
 export const identitySearchCap = 20
 
@@ -524,6 +527,196 @@ export async function readAuthenticatedUserId(options: AdoReaderOptions = {}): P
   return { ok: true, value: identity.value.id }
 }
 
+type CachedGraphUser = {
+  descriptor?: string
+  displayName: string
+  mailAddress?: string
+  principalName?: string
+  directoryAlias?: string
+  subjectKind?: string
+  isContainer?: boolean
+  storageKey?: string
+}
+
+type OrgGraphUserCache = {
+  users: CachedGraphUser[]
+  continuation?: string
+  done: boolean
+  inflight?: Promise<void>
+}
+
+const graphUserCaches = new Map<string, OrgGraphUserCache>()
+
+export function resetGraphUserCache(): void {
+  graphUserCaches.clear()
+}
+
+function stripTrailingPunctuation(token: string): string {
+  return token.replace(/[.,;:!?]+$/g, "")
+}
+
+function addDisplayNameHaystacks(haystacks: string[], field?: string): void {
+  if (!field) return
+  haystacks.push(field)
+  for (const raw of field.split(/[\s,]+/)) {
+    const token = stripTrailingPunctuation(raw)
+    if (token) haystacks.push(token)
+  }
+}
+
+function addAccountHaystacks(haystacks: string[], field?: string): void {
+  if (!field) return
+  haystacks.push(field)
+  for (const token of field.split("\\")) {
+    if (token) haystacks.push(token)
+  }
+  const at = field.indexOf("@")
+  if (at > 0) haystacks.push(field.slice(0, at))
+}
+
+function prefixMatchHaystacks(user: CachedGraphUser): string[] {
+  const haystacks: string[] = []
+  addDisplayNameHaystacks(haystacks, user.displayName)
+  addAccountHaystacks(haystacks, user.mailAddress)
+  addAccountHaystacks(haystacks, user.principalName)
+  addAccountHaystacks(haystacks, user.directoryAlias)
+  return haystacks
+}
+
+function graphUserMatchesPrefix(user: CachedGraphUser, needle: string): boolean {
+  if (user.isContainer) return false
+  if (user.subjectKind && user.subjectKind.toLowerCase() !== "user") return false
+  return prefixMatchHaystacks(user).some((part) => part.toLowerCase().startsWith(needle))
+}
+
+function graphUserLabel(user: CachedGraphUser): string {
+  return user.displayName || user.principalName || user.mailAddress || user.directoryAlias || ""
+}
+
+function continuationTokenOf(json: unknown, header: string | null): string | undefined {
+  const fromHeader = header?.trim()
+  if (fromHeader) return fromHeader
+  if (json && typeof json === "object" && "continuationToken" in json) {
+    const value = (json as { continuationToken?: unknown }).continuationToken
+    if (typeof value === "string" && value.trim()) return value.trim()
+  }
+  return undefined
+}
+
+async function adoJson(
+  fetchImpl: FetchLike,
+  url: string,
+  token: string,
+  onError?: AdoReaderOptions["onError"],
+): Promise<{ json: unknown; continuation?: string }> {
+  const response = await fetchImpl(url, {
+    headers: {
+      Accept: "application/json",
+      Authorization: authorizationHeader(token),
+    },
+  })
+  if (response.status === 401) {
+    onError?.({ status: 401 })
+    throw new AdoAuthError()
+  }
+  if (!response.ok) {
+    onError?.({ status: response.status })
+    throw new AdoHttpError(response.status)
+  }
+  const json: unknown = await response.json()
+  return { json, continuation: continuationTokenOf(json, response.headers.get("x-ms-continuationtoken")) }
+}
+
+function graphUsersUrl(organization: string, continuation?: string): string {
+  const url = new URL(`${adoHosts(organization).identityBase}/_apis/graph/users`)
+  url.searchParams.set("api-version", graphApiVersion)
+  if (continuation) url.searchParams.set("continuationToken", continuation)
+  return url.toString()
+}
+
+function storageKeyUrl(organization: string, descriptor: string): string {
+  const url = new URL(
+    `${adoHosts(organization).identityBase}/_apis/graph/storagekeys/${encodeURIComponent(descriptor)}`,
+  )
+  url.searchParams.set("api-version", graphApiVersion)
+  return url.toString()
+}
+
+async function fetchGraphUserPage(
+  cache: OrgGraphUserCache,
+  organization: string,
+  token: string,
+  fetchImpl: FetchLike,
+  onError?: AdoReaderOptions["onError"],
+): Promise<void> {
+  const { json, continuation } = await adoJson(fetchImpl, graphUsersUrl(organization, cache.continuation), token, onError)
+  const items = collectionSchema(graphUserSchema).parse(json).value ?? []
+  for (const item of items) {
+    const displayName = item.displayName?.trim() ?? ""
+    cache.users.push({
+      descriptor: item.descriptor,
+      displayName,
+      mailAddress: item.mailAddress,
+      principalName: item.principalName,
+      directoryAlias: item.directoryAlias,
+      subjectKind: item.subjectKind,
+      isContainer: item.isContainer,
+    })
+  }
+  cache.continuation = continuation
+  cache.done = !continuation
+}
+
+async function fillGraphUserCache(
+  organization: string,
+  token: string,
+  fetchImpl: FetchLike,
+  needle: string,
+  onError?: AdoReaderOptions["onError"],
+): Promise<CachedGraphUser[]> {
+  let cache = graphUserCaches.get(organization)
+  if (!cache) {
+    cache = { users: [], done: false }
+    graphUserCaches.set(organization, cache)
+  }
+  while (!cache.done) {
+    const matched = cache.users.filter((user) => graphUserMatchesPrefix(user, needle)).length
+    if (matched >= identitySearchCap) break
+    if (cache.inflight) {
+      await cache.inflight
+      continue
+    }
+    const pending = fetchGraphUserPage(cache, organization, token, fetchImpl, onError)
+    cache.inflight = pending
+    try {
+      await pending
+    } finally {
+      if (cache.inflight === pending) cache.inflight = undefined
+    }
+  }
+  return cache.users
+}
+
+async function resolveStorageKey(
+  user: CachedGraphUser,
+  organization: string,
+  token: string,
+  fetchImpl: FetchLike,
+  onError?: AdoReaderOptions["onError"],
+): Promise<string | undefined> {
+  if (user.storageKey) return user.storageKey
+  if (!user.descriptor) return undefined
+  try {
+    const { json } = await adoJson(fetchImpl, storageKeyUrl(organization, user.descriptor), token, onError)
+    const value = graphStorageKeySchema.parse(json).value?.trim()
+    if (!value) return undefined
+    user.storageKey = value
+    return value
+  } catch {
+    return undefined
+  }
+}
+
 export async function searchIdentities(query: string, options: AdoReaderOptions = {}): Promise<Result<IdentityPerson[]>> {
   const trimmed = query.trim()
   if (trimmed.length < 2) return { ok: true, value: [] }
@@ -533,43 +726,23 @@ export async function searchIdentities(query: string, options: AdoReaderOptions 
   const organization = readOrganization(env)
   if (!organization) return { ok: false, message: missingOrganizationMessage }
   const fetchImpl = options.fetch ?? fetch
-  const url = new URL(`${adoHosts(organization).identityBase}/_apis/identities`)
-  url.searchParams.set("searchFilter", "General")
-  url.searchParams.set("filterValue", trimmed)
-  url.searchParams.set("queryMembership", "None")
-  url.searchParams.set("api-version", apiVersion)
+  const needle = trimmed.toLowerCase()
   try {
-    const response = await fetchImpl(url.toString(), {
-      headers: {
-        Accept: "application/json",
-        Authorization: authorizationHeader(token),
-      },
-    })
-    if (response.status === 401) {
-      options.onError?.({ status: 401 })
-      return { ok: false, message: rejectedTokenMessage }
-    }
-    if (!response.ok) {
-      options.onError?.({ status: response.status })
-      return { ok: false, message: `Azure DevOps request failed (${response.status}).` }
-    }
-    const json: unknown = await response.json()
-    const items = collectionSchema(identitySearchItemSchema).parse(json).value ?? []
-    const people: IdentityPerson[] = []
-    for (const item of items) {
-      if (item.isContainer) continue
-      if (!item.id) continue
-      const displayName = item.providerDisplayName || item.customDisplayName
-      if (!displayName) continue
-      people.push({
-        id: item.id,
+    const users = await fillGraphUserCache(organization, token, fetchImpl, needle, options.onError)
+    const matched = users.filter((user) => graphUserMatchesPrefix(user, needle)).slice(0, identitySearchCap)
+    const resolved = await mapLimit(matched, identitySearchCap, async (user) => {
+      const id = await resolveStorageKey(user, organization, token, fetchImpl, options.onError)
+      const displayName = graphUserLabel(user)
+      if (!id || !displayName) return undefined
+      return {
+        id,
         displayName,
-        imageUrl: identityImageUrl(item.id, organization),
-      })
-      if (people.length >= identitySearchCap) break
-    }
-    return { ok: true, value: people }
+        imageUrl: identityImageUrl(id, organization),
+      }
+    })
+    return { ok: true, value: resolved.filter((person): person is IdentityPerson => person != null) }
   } catch (error) {
+    if (error instanceof AdoAuthError) return { ok: false, message: rejectedGraphTokenMessage }
     return { ok: false, message: error instanceof Error ? error.message : "Azure DevOps request failed." }
   }
 }

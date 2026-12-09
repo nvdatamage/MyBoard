@@ -12,3 +12,10 @@ describe("constitution product sentence", () => {
     expect(product).toBe(productSentence)
   })
 })
+
+describe("GETTING_STARTED PAT scopes", () => {
+  it("lists Graph (Read) for Settings teammate search", () => {
+    const text = readFileSync(join(process.cwd(), "GETTING_STARTED.md"), "utf8")
+    expect(text).toContain("Also needed for Settings teammate search: **Identity (Read)** and **Graph (Read)**")
+  })
+})

@@ -230,4 +230,10 @@ describe("comment card", () => {
     expect(copy.querySelector("svg rect")).toBeTruthy()
     expect(document.querySelector("dialog[open]")).toBeNull()
   })
+
+  it("does not show a merge conflict mark", () => {
+    render(() => Harness())
+    expect(screen.queryByText("*Has merge conflicts")).toBeNull()
+    expect(document.querySelector("article.card .merge-conflicts")).toBeNull()
+  })
 })

@@ -22,7 +22,7 @@ Nightshift defaults from Cristo: empty-left footer on Approved PRs (do not add c
 
 1. **Parse `mergeStatus` like PR `status`:** accept string and number. Only `conflicts` and `2` are true. Omitted, `notSet`, `queued`, `succeeded`, `rejectedByPolicy`, `failure` are false (no mark).
 2. **One boolean on the card model**, set in `pullRequestCard()`, not a second fetch.
-3. **Layout:** extend `.who` to a full-width row (flex or three-slot grid). Open PRs: avatar, name, mark. Approved PRs: empty left, mark right; do not pass `author`. `margin-top: auto` on `.who` so the row is the visual bottom of a tall article. The mark is `span`/`p`, not a link; article click-through unchanged except copy and description links.
+3. **Layout:** extend `.who` to a full-width row (flex or three-slot grid). Open PRs: avatar, name, mark. Approved PRs: empty left, mark right; do not pass `author`. `margin-top: auto` on `.who` so the row is the visual bottom of a tall article. The mark is `span`/`p`, not a link; article click-through unchanged except copy, description links, and the conflict mark.
 4. **A11y:** visible text is enough; no extra button. Color `#c62828` on both the `!` and the words.
 5. **Draft + conflicts** both show (top yellow Draft, bottom red mark).
 

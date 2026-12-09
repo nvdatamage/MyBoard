@@ -82,6 +82,7 @@ export type PullRequest = {
   repositoryId: string
   createdAt: string
   lastMergeSourceCommit?: string
+  hasMergeConflicts: boolean
   reviewers: Reviewer[]
   threads: PullRequestThread[]
   workItems: WorkItem[]
@@ -159,6 +160,7 @@ export type PullRequestCard = {
   creatorId: string
   creatorName: string
   createdByCurrentUser?: boolean
+  hasMergeConflicts: boolean
   author?: {
     name: string
     initials: string
@@ -181,6 +183,9 @@ export const missingOrganizationMessage =
 
 export const rejectedTokenMessage =
   "The token was rejected. It needs Code (Read) and Work Items (Read) on that Azure DevOps organization."
+
+export const rejectedGraphTokenMessage =
+  "The token was rejected. It needs Graph (Read) on that Azure DevOps organization."
 
 export const codeSelectionFailedMessage = "The code selection could not be loaded."
 
@@ -398,6 +403,7 @@ function pullRequestCard(pr: PullRequest): PullRequestCard {
     adoUrl: pullRequestUrl(pr.organization, pr.project, pr.repository, pr.id),
     creatorId: pr.creatorId,
     creatorName: pr.creatorName,
+    hasMergeConflicts: pr.hasMergeConflicts,
   }
 }
 

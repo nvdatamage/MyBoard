@@ -16,6 +16,7 @@ const card: PullRequestCardModel = {
   adoUrl: "https://dev.azure.com/example/Platform/_git/api/pullrequest/1915",
   creatorId: "user-other",
   creatorName: "",
+  hasMergeConflicts: false,
 }
 
 function stubClipboard(writeText: ReturnType<typeof vi.fn>) {
@@ -151,6 +152,23 @@ describe("pull request card", () => {
     open.mockRestore()
   })
 
+  it("does not open an Approved PRs card from a description link", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null)
+    render(() =>
+      PullRequestCard({
+        tab: "approved",
+        card: {
+          ...card,
+          isDraft: false,
+          description: "See [docs](https://dev.azure.com/example)",
+        },
+      }),
+    )
+    fireEvent.click(screen.getByRole("link", { name: "docs" }))
+    expect(open).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
   it("copies agent metadata without opening a browser tab", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     stubClipboard(writeText)
@@ -217,5 +235,129 @@ describe("pull request card", () => {
     expect(paste).toContain("Author: Casey")
     expect(paste).toContain("Mode: none")
     expect(document.querySelector("article.card")?.textContent).not.toContain("Casey")
+  })
+
+  it("shows the conflict mark on the author row for Open PRs", () => {
+    render(() =>
+      PullRequestCard({
+        tab: "team",
+        card: {
+          ...card,
+          hasMergeConflicts: true,
+          author: {
+            name: "Riley Chen",
+            initials: "RC",
+            imageUrl: "https://example.test/riley.png",
+          },
+        },
+      }),
+    )
+    expect(screen.getByText("Riley Chen")).toBeTruthy()
+    expect(document.querySelector("article.card .avatar img")?.getAttribute("src")).toBe(
+      "https://example.test/riley.png",
+    )
+    const mark = document.querySelector("article.card .who-footer .merge-conflicts")
+    expect(mark?.textContent).toContain("!")
+    expect(mark?.textContent).toContain("*Has merge conflicts")
+    expect(screen.getByText("Draft")).toBeTruthy()
+  })
+
+  it("shows the conflict mark on Approved PRs without a creator", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null)
+    render(() =>
+      PullRequestCard({
+        tab: "approved",
+        card: {
+          ...card,
+          isDraft: false,
+          hasMergeConflicts: true,
+          creatorName: "Casey",
+          author: undefined,
+        },
+      }),
+    )
+    expect(screen.queryByText("Casey")).toBeNull()
+    expect(document.querySelector("article.card .avatar")).toBeNull()
+    expect(screen.queryByRole("link", { name: "Open this pull request in Azure DevOps" })).toBeNull()
+    expect(screen.queryByText("Open this pull request in Azure DevOps")).toBeNull()
+    expect(document.querySelector("article.card .who-footer .merge-conflicts")?.textContent).toContain(
+      "*Has merge conflicts",
+    )
+    fireEvent.click(screen.getByRole("article"))
+    expect(open).toHaveBeenCalledWith(card.adoUrl, "_blank", "noopener")
+    open.mockClear()
+    fireEvent.click(document.querySelector("article.card .merge-conflicts") as HTMLElement)
+    expect(open).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
+  it("does not show the conflict mark when the pull request is not in conflict", () => {
+    render(() =>
+      PullRequestCard({
+        tab: "team",
+        card: {
+          ...card,
+          author: { name: "Riley Chen", initials: "RC" },
+        },
+      }),
+    )
+    expect(screen.queryByText("*Has merge conflicts")).toBeNull()
+    expect(document.querySelector("article.card .merge-conflicts")).toBeNull()
+  })
+
+  it("does not open a tab when the conflict mark is activated", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null)
+    render(() =>
+      PullRequestCard({
+        tab: "team",
+        card: {
+          ...card,
+          hasMergeConflicts: true,
+          author: { name: "Riley Chen", initials: "RC" },
+        },
+      }),
+    )
+    fireEvent.click(document.querySelector("article.card .merge-conflicts") as HTMLElement)
+    fireEvent.click(document.querySelector("article.card .merge-conflicts-mark") as HTMLElement)
+    fireEvent.keyDown(document.querySelector("article.card .merge-conflicts") as HTMLElement, { key: "Enter" })
+    expect(open).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
+  it("opens the Open PRs card when activated outside the conflict mark", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null)
+    render(() =>
+      PullRequestCard({
+        tab: "team",
+        card: {
+          ...card,
+          hasMergeConflicts: true,
+          author: { name: "Riley Chen", initials: "RC" },
+        },
+      }),
+    )
+    fireEvent.click(screen.getByRole("article"))
+    expect(open).toHaveBeenCalledWith(card.adoUrl, "_blank", "noopener")
+    open.mockRestore()
+  })
+
+  it("omits the conflict mark from agent paste", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubClipboard(writeText)
+    render(() =>
+      PullRequestCard({
+        tab: "team",
+        card: {
+          ...card,
+          hasMergeConflicts: true,
+          author: { name: "Riley Chen", initials: "RC" },
+        },
+      }),
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Copy Agent Context" }))
+    await waitFor(() => expect(writeText).toHaveBeenCalled())
+    const paste = String(writeText.mock.calls[0]?.[0])
+    expect(paste).not.toContain("*Has merge conflicts")
+    expect(paste).not.toContain("merge conflict")
   })
 })

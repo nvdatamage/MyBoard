@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Team card
-Each card SHALL be the same pull-request article used by the other pull-request tabs. It SHALL show the creator's name and profile icon, including when the creator is the current user. A draft SHALL show the yellow Draft badge. The card SHALL NOT include the text "Open this pull request in Azure DevOps". Activating the card, other than its copy control or a link inside the description, SHALL open the pull request in a new tab. When the pull request has unresolved merge conflicts, the article SHALL show a non-interactive red exclamation point and the exact text `*Has merge conflicts` on the right of the same row as the creator photo and name, at the bottom of the card. The mark SHALL NOT open a tab or a modal. A pull request that is not in conflict SHALL NOT show that mark. Comment cards SHALL NOT show it.
+Each card SHALL be the same pull-request article used by the other pull-request tabs. It SHALL show the creator's name and profile icon, including when the creator is the current user. A draft SHALL show the yellow Draft badge. The card SHALL NOT include the text "Open this pull request in Azure DevOps". Activating the card, other than its copy control, a link inside the description, or the merge-conflict mark, SHALL open the pull request in a new tab. When the pull request has unresolved merge conflicts, the article SHALL show a non-interactive red exclamation point and the exact text `*Has merge conflicts` on the right of the same row as the creator photo and name, at the bottom of the card. The mark SHALL NOT open a tab or a modal. A pull request that is not in conflict SHALL NOT show that mark. Comment cards SHALL NOT show it.
 
 #### Scenario: Author row
 - **WHEN** Team PRs shows a pull request
@@ -15,6 +15,10 @@ Each card SHALL be the same pull-request article used by the other pull-request 
 
 #### Scenario: Copy control
 - **WHEN** the user activates the copy control
+- **THEN** no new browser tab opens
+
+#### Scenario: Conflict mark
+- **WHEN** the user activates the merge-conflict mark
 - **THEN** no new browser tab opens
 
 #### Scenario: Open PRs with conflicts

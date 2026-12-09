@@ -37,6 +37,7 @@ describe("brand tokens", () => {
     expect(css).toMatch(/--tab:\s*color-mix\(in srgb, #A491B3 18%, #ffffff\)/)
     expect(css).toMatch(/--card:\s*#ffffff/)
     expect(css).toMatch(/--mark:\s*#fff3a0/)
+    expect(css).toMatch(/--conflict:\s*#c62828/)
     expect(css).toMatch(/--ink:\s*#3e4654/)
   })
 
@@ -59,6 +60,10 @@ describe("brand tokens", () => {
     const css = stylesheet()
     expect(rule(css, ".card")).toContain("background: var(--card)")
     expect(rule(css, ".draft")).toContain("background: var(--mark)")
+    expect(rule(css, ".merge-conflicts")).toContain("color: var(--conflict)")
+    expect(rule(css, ".merge-conflicts")).toContain("margin-left: auto")
+    expect(rule(css, ".merge-conflicts")).toContain("flex: none")
+    expect(rule(css, ".who-footer")).toContain("margin-top: auto")
     expect(rule(css, ".hit")).toContain("background: var(--mark)")
     expect(rule(css, ".tab-count-ready")).toContain("color: #7dff9a")
     expect(rule(css, ".tab-count-loading")).toContain("border-top-color: #ffffff")

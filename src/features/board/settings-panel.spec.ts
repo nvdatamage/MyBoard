@@ -266,6 +266,33 @@ describe("settings panel", () => {
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
+  it("shows prefix hits from searchPeople without client-side filtering", async () => {
+    const madison: RosterPerson = { id: "person-madison", displayName: "Smith, Madison" }
+    const calvin: RosterPerson = { id: "person-calvin", displayName: "Calvin Hart" }
+    const caleb: RosterPerson = { id: "person-caleb", displayName: "Caleb Ortiz" }
+    const queries: string[] = []
+    render(() =>
+      SettingsPanel(
+        roster({
+          search: async (query) => {
+            queries.push(query)
+            if (query === "mad") return { ok: true, value: [madison] }
+            if (query === "Cal") return { ok: true, value: [calvin, caleb] }
+            return { ok: true, value: [] }
+          },
+        }),
+      ),
+    )
+    const box = await screen.findByRole("searchbox", { name: "Search people" })
+    fireEvent.input(box, { target: { value: "mad" } })
+    expect(await screen.findByRole("button", { name: "Smith, Madison" })).toBeTruthy()
+    fireEvent.input(box, { target: { value: "Cal" } })
+    expect(await screen.findByRole("button", { name: "Calvin Hart" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Caleb Ortiz" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Smith, Madison" })).toBeNull()
+    expect(queries).toEqual(["mad", "Cal"])
+  })
+
   it("does not search for one character", async () => {
     let calls = 0
     render(() =>

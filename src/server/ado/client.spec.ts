@@ -1,12 +1,19 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import {
   buildBoard,
   codeSelectionFailedMessage,
   missingTokenMessage,
+  rejectedGraphTokenMessage,
   rejectedTokenMessage,
   rosterReadFailureMessage,
 } from "~/modules/board-policy/board-policy"
-import { createAdoReader, searchIdentities, type AdoReaderOptions } from "./client"
+import {
+  createAdoReader,
+  graphApiVersion,
+  resetGraphUserCache,
+  searchIdentities,
+  type AdoReaderOptions,
+} from "./client"
 
 const fakeToken = "fake-ado-token-DO-NOT-LEAK"
 const me = "user-me"
@@ -275,70 +282,289 @@ describe("ADO reader", () => {
     assertNoToken(result)
   })
 
-  it("returns a person from identity search and drops a group", async () => {
-    const seen: string[] = []
-    const result = await searchIdentities("pa", {
-      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
-      onError() {},
-      fetch: async (input) => {
-        seen.push(input)
-        return jsonResponse({
-          value: [
-            { id: "person-1", providerDisplayName: "Paul", isContainer: false },
-            { id: "group-1", providerDisplayName: "Developers", isContainer: true },
-          ],
-        })
-      },
+  describe("searchIdentities", () => {
+    beforeEach(() => {
+      resetGraphUserCache()
     })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    assertNoToken(result)
-    expect(result.value).toEqual([
+
+    const keys: Record<string, string> = {
+      "aad.paul": "person-1",
+      "aad.madison": "person-madison",
+      "aad.lee-madison": "person-lee-madison",
+      "aad.unique-madison": "person-unique-madison",
+      "aad.calvin": "person-calvin",
+      "aad.caleb": "person-caleb",
+      "aad.calhoun": "person-calhoun",
+    }
+
+    const directory = [
       {
-        id: "person-1",
+        descriptor: "aad.paul",
         displayName: "Paul",
-        imageUrl: "https://dev.azure.com/example/_api/_common/identityImage?id=person-1",
+        subjectKind: "user",
+        mailAddress: "paul@example.com",
+        principalName: "paul@example.com",
+        id: "graph-id-not-vsid",
       },
-    ])
-    expect(seen).toHaveLength(1)
-    const url = new URL(seen[0] ?? "")
-    expect(url.origin + url.pathname).toBe("https://vssps.dev.azure.com/example/_apis/identities")
-    expect(url.searchParams.get("searchFilter")).toBe("General")
-    expect(url.searchParams.get("filterValue")).toBe("pa")
-    expect(url.searchParams.get("queryMembership")).toBe("None")
-    expect(url.searchParams.get("api-version")).toBe("7.1")
-  })
+      { descriptor: "vssgp.devs", displayName: "Developers", subjectKind: "group" },
+      { descriptor: "aad.madison", displayName: "Smith, Madison", subjectKind: "user" },
+      { descriptor: "aad.lee-madison", displayName: "Lee,Madison", subjectKind: "user" },
+      {
+        descriptor: "aad.unique-madison",
+        displayName: "",
+        subjectKind: "user",
+        mailAddress: "madison@example.com",
+        principalName: "madison@example.com",
+      },
+      { descriptor: "aad.calvin", displayName: "Calvin Hart", subjectKind: "user" },
+      { descriptor: "aad.caleb", displayName: "Caleb Ortiz", subjectKind: "user" },
+      { descriptor: "aad.calhoun", displayName: "Calhoun Reed", subjectKind: "user" },
+    ]
 
-  it("caps identity search at 20 people", async () => {
-    const people = Array.from({ length: 21 }, (_, index) => ({
-      id: `person-${index + 1}`,
-      providerDisplayName: `Person ${index + 1}`,
-      isContainer: false,
-    }))
-    const result = await searchIdentities("pe", {
-      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
-      onError() {},
-      fetch: async () => jsonResponse({ value: people }),
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    assertNoToken(result)
-    expect(result.value).toHaveLength(20)
-    expect(result.value.map((person) => person.id)).toEqual(people.slice(0, 20).map((person) => person.id))
-    expect(result.value.some((person) => person.id === "person-21")).toBe(false)
-  })
-
-  it("does not request identities for one character", async () => {
-    let called = false
-    const result = await searchIdentities(" p ", {
-      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
-      fetch: async () => {
-        called = true
+    function graphFetch(
+      pages: unknown[][],
+      options: { keys?: Record<string, string>; seen?: string[] } = {},
+    ) {
+      const storageKeys = options.keys ?? keys
+      const seen = options.seen
+      let page = 0
+      return async (input: string) => {
+        seen?.push(input)
+        const url = new URL(input)
+        if (url.pathname.endsWith("/_apis/graph/users")) {
+          const body = { value: pages[page] ?? [] }
+          const headers: Record<string, string> = {}
+          if (page < pages.length - 1) headers["x-ms-continuationtoken"] = `page-${page + 1}`
+          page += 1
+          return jsonResponse(body, { headers })
+        }
+        if (url.pathname.includes("/_apis/graph/storagekeys/")) {
+          const descriptor = decodeURIComponent(url.pathname.split("/").pop() ?? "")
+          const id = storageKeys[descriptor]
+          if (!id) return jsonResponse({ value: "" }, { status: 404 })
+          return jsonResponse({ value: id })
+        }
         return jsonResponse({ value: [] })
-      },
+      }
+    }
+
+    it("returns a person from Graph users and drops a group", async () => {
+      const seen: string[] = []
+      const result = await searchIdentities("pa", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: graphFetch([directory], { seen }),
+      })
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      assertNoToken(result)
+      expect(result.value).toEqual([
+        {
+          id: "person-1",
+          displayName: "Paul",
+          imageUrl: "https://dev.azure.com/example/_api/_common/identityImage?id=person-1",
+        },
+      ])
+      expect(JSON.stringify(result.value)).not.toContain("graph-id-not-vsid")
+      const usersUrl = seen.map((item) => new URL(item)).find((url) => url.pathname.endsWith("/_apis/graph/users"))
+      expect(usersUrl?.origin + (usersUrl?.pathname ?? "")).toBe("https://vssps.dev.azure.com/example/_apis/graph/users")
+      expect(usersUrl?.searchParams.get("api-version")).toBe(graphApiVersion)
+      expect(seen.some((item) => item.includes("/_apis/identities"))).toBe(false)
+      expect(seen.some((item) => item.toLowerCase().includes("identitypicker"))).toBe(false)
     })
-    expect(called).toBe(false)
-    expect(result).toEqual({ ok: true, value: [] })
+
+    it("matches given-name prefixes, last-name prefixes, and mixed case", async () => {
+      const seen: string[] = []
+      const fetchImpl = graphFetch([directory], { seen })
+      const mad = await searchIdentities("mad", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: fetchImpl,
+      })
+      expect(mad.ok).toBe(true)
+      if (!mad.ok) return
+      expect(mad.value.map((person) => person.id)).toEqual([
+        "person-madison",
+        "person-lee-madison",
+        "person-unique-madison",
+      ])
+      expect(mad.value.map((person) => person.displayName)).toEqual([
+        "Smith, Madison",
+        "Lee,Madison",
+        "madison@example.com",
+      ])
+
+      const cal = await searchIdentities("Cal", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: fetchImpl,
+      })
+      expect(cal.ok).toBe(true)
+      if (!cal.ok) return
+      expect(cal.value.map((person) => person.displayName)).toEqual(["Calvin Hart", "Caleb Ortiz", "Calhoun Reed"])
+
+      const last = await searchIdentities("smi", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: fetchImpl,
+      })
+      expect(last.ok).toBe(true)
+      if (!last.ok) return
+      expect(last.value.map((person) => person.displayName)).toEqual(["Smith, Madison"])
+
+      const mixed = await searchIdentities("MAD", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: fetchImpl,
+      })
+      expect(mixed.ok).toBe(true)
+      if (!mixed.ok) return
+      expect(mixed.value).toEqual(mad.value)
+      assertNoToken(mixed)
+
+      const substring = await searchIdentities("dison", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: fetchImpl,
+      })
+      expect(substring.ok).toBe(true)
+      if (!substring.ok) return
+      expect(substring.value).toEqual([])
+
+      const unique = await searchIdentities("madison@", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: fetchImpl,
+      })
+      expect(unique.ok).toBe(true)
+      if (!unique.ok) return
+      expect(unique.value.map((person) => person.id)).toEqual(["person-unique-madison"])
+      expect(unique.value.map((person) => person.displayName)).toEqual(["madison@example.com"])
+
+      const userCalls = seen.filter((item) => new URL(item).pathname.endsWith("/_apis/graph/users"))
+      expect(userCalls).toHaveLength(1)
+    })
+
+    it("does not return the Graph directory as a dump", async () => {
+      const result = await searchIdentities("mad", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: graphFetch([directory]),
+      })
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.value).toHaveLength(3)
+      expect(JSON.stringify(result)).not.toContain("Calvin Hart")
+      expect(JSON.stringify(result)).not.toContain("Developers")
+      expect(JSON.stringify(result)).not.toContain("aad.calvin")
+      assertNoToken(result)
+    })
+
+    it("walks Graph continuation until prefix matches are filled", async () => {
+      const seen: string[] = []
+      const page1 = [{ descriptor: "aad.paul", displayName: "Paul", subjectKind: "user" }]
+      const page2 = [
+        { descriptor: "aad.calvin", displayName: "Calvin Hart", subjectKind: "user" },
+        { descriptor: "aad.caleb", displayName: "Caleb Ortiz", subjectKind: "user" },
+      ]
+      const result = await searchIdentities("Cal", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: graphFetch([page1, page2], { seen }),
+      })
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.value.map((person) => person.displayName)).toEqual(["Calvin Hart", "Caleb Ortiz"])
+      const userCalls = seen.filter((item) => new URL(item).pathname.endsWith("/_apis/graph/users"))
+      expect(userCalls).toHaveLength(2)
+      expect(new URL(userCalls[1] ?? "").searchParams.get("continuationToken")).toBe("page-1")
+    })
+
+    it("resolves storage keys in parallel", async () => {
+      const inner = graphFetch([directory])
+      let inflight = 0
+      let peak = 0
+      const result = await searchIdentities("Cal", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: async (input) => {
+          const url = new URL(input)
+          if (url.pathname.includes("/_apis/graph/storagekeys/")) {
+            inflight += 1
+            peak = Math.max(peak, inflight)
+            await new Promise((resolve) => setTimeout(resolve, 20))
+            inflight -= 1
+          }
+          return inner(input)
+        },
+      })
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.value.map((person) => person.id)).toEqual(["person-calvin", "person-caleb", "person-calhoun"])
+      expect(peak).toBeGreaterThan(1)
+    })
+
+    it("caps identity search at 20 people", async () => {
+      const people = Array.from({ length: 21 }, (_, index) => ({
+        descriptor: `aad.person-${index + 1}`,
+        displayName: `Person ${index + 1}`,
+        subjectKind: "user",
+      }))
+      const storageKeys = Object.fromEntries(people.map((person, index) => [person.descriptor, `person-${index + 1}`]))
+      const result = await searchIdentities("pe", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: graphFetch([people], { keys: storageKeys }),
+      })
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      assertNoToken(result)
+      expect(result.value).toHaveLength(20)
+      expect(result.value.map((person) => person.id)).toEqual(people.slice(0, 20).map((_, index) => `person-${index + 1}`))
+      expect(result.value.some((person) => person.id === "person-21")).toBe(false)
+    })
+
+    it("does not request Azure DevOps for one character", async () => {
+      let called = false
+      const result = await searchIdentities(" p ", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        fetch: async () => {
+          called = true
+          return jsonResponse({ value: [] })
+        },
+      })
+      expect(called).toBe(false)
+      expect(result).toEqual({ ok: true, value: [] })
+    })
+
+    it("skips a person when storagekeys fails and keeps other prefix hits", async () => {
+      const inner = graphFetch([directory])
+      const result = await searchIdentities("mad", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: async (input) => {
+          const url = new URL(input)
+          if (url.pathname.includes("/_apis/graph/storagekeys/aad.madison")) {
+            return jsonResponse({ message: "nope" }, { status: 500 })
+          }
+          return inner(input)
+        },
+      })
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.value.map((person) => person.id)).toEqual(["person-lee-madison", "person-unique-madison"])
+      expect(result.value.map((person) => person.displayName)).toEqual(["Lee,Madison", "madison@example.com"])
+    })
+
+    it("names Graph (Read) when Graph users reject the token", async () => {
+      const result = await searchIdentities("mad", {
+        env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+        onError() {},
+        fetch: async () => jsonResponse({ message: "nope" }, { status: 401 }),
+      })
+      expect(result).toEqual({ ok: false, message: rejectedGraphTokenMessage })
+      expect(result).not.toEqual({ ok: false, message: rejectedTokenMessage })
+    })
   })
 
   it("keeps a fake token out of a 401 message", async () => {

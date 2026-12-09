@@ -136,7 +136,7 @@ Create a Personal Access Token in Azure DevOps: User settings → Personal acces
 - Scopes, minimum:
   - **Code (Read)** — pull requests and file snippets
   - **Work Items (Read)** — linked work items on those PRs
-- Also needed for Settings teammate search: **Identity (Read)**
+- Also needed for Settings teammate search: **Identity (Read)** and **Graph (Read)**
 - Listing org projects uses the same token; if project list fails, add **Project and Team (Read)**
 
 Do not grant write, vote, or work-item edit. This app does not write to Azure DevOps except a local roster file under `data/` (gitignored).
