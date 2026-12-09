@@ -58,6 +58,7 @@ Schedule sources (2026-12-09): Node 26 Lithium Active LTS since 2026-10-28; newe
 - [Linux official tarball needs libatomic] → One GETTING_STARTED sentence for official Linux binaries; this machine is macOS.
 - [Stale patch in `.nvmrc`] → Engines stay a range. Update `.nvmrc` only when this change is applied, not on every later security release unless the user asks.
 - [Apply on Node 22] → Tasks require a 26 binary; do not treat a green suite on 22 as proof.
+- [Pre-existing typecheck] → `pnpm typecheck` may exit 2 on `board-page.spec.ts` `close` and `client.ts` `organization`. That pair is known debt. Lint and test on v26.15.0 are the Node 26 proof. Do not patch those files in this change.
 
 ## Migration Plan
 

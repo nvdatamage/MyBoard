@@ -4,7 +4,7 @@ This file is the install script. Humans follow it in order. Agents follow the **
 
 The board is a local, read-only personal Azure DevOps view. It serves at **http://localhost:10001/**. The token never goes to the browser. Do not use `npm` or `yarn`. Do not give secrets a `VITE_` prefix. Do not commit `.env`.
 
-Commands below are **bash / zsh** and **PowerShell 7+ (`pwsh`)**. `pnpm`, `node`, `corepack`, `git`, and `openspec` (once installed) are the same in both once they are on `PATH`. Copy, env load, the port check, and the OpenSpec standalone installer differ.
+Commands below are **bash / zsh** and **PowerShell 7+ (`pwsh`)**. `pnpm`, `node`, `git`, and `openspec` (once installed) are the same in both once they are on `PATH`. Copy, env load, the port check, and the pnpm and OpenSpec standalone installers differ.
 
 ## Agent contract
 
@@ -17,7 +17,7 @@ You are setting this repo up so the user can open the board. Do every step you c
    - Cursor/VS Code integrated terminal: the profile name (`zsh`, `bash`, `PowerShell`).
    If it is still unclear, ask once: bash, zsh, or pwsh. Do not mix syntax in one command. Do not assume Windows means pwsh or that Unix means bash.
 1. Work in this repository root. Do not assume a machine-specific path.
-2. Install anything missing: Node **22**, then pnpm **12.26.0** (see `packageManager` in `package.json`).
+2. Install anything missing: Node **26**, then pnpm **12.26.0** (see `packageManager` in `package.json`).
 3. Run `pnpm install`.
 4. If `.env` does not exist, copy `.env.example` to `.env` (command table below). That file must contain empty `CLAUDE_ADO_PAT=` and `ADO_ORGANIZATION=` lines. Do not invent a token or an organization. Do not copy a token from the shell, chat, or another project.
 5. Confirm `.env` is gitignored: `git check-ignore -q .env` (exit code 0 in both shells; pwsh: `$LASTEXITCODE -eq 0`). If it is not, stop and tell the user.
@@ -35,8 +35,6 @@ Same in both (after Node and pnpm are on `PATH`):
 
 ```
 node -v
-corepack enable
-corepack prepare pnpm@12.26.0 --activate
 pnpm -v
 pnpm install
 pnpm lint
@@ -44,7 +42,26 @@ pnpm typecheck
 pnpm test
 ```
 
-`node -v` must print `v22.x`. `pnpm -v` must print `12.26.0`.
+`node -v` must print `v26.x`. `pnpm -v` must print `12.26.0`.
+
+### Install pnpm 12.26.0
+
+Do not install pnpm with npm. Use the standalone installer.
+
+bash / zsh:
+
+```bash
+curl -fsSL https://get.pnpm.io/install.sh | env PNPM_VERSION=12.26.0 sh -
+```
+
+pwsh:
+
+```powershell
+$env:PNPM_VERSION = '12.26.0'
+Invoke-WebRequest https://get.pnpm.io/install.ps1 -UseBasicParsing | Invoke-Expression
+```
+
+If the installer prints a PATH line, run that line in the **same** shell, then `pnpm -v` again. Do not edit shell startup files.
 
 ### Copy `.env`
 
@@ -120,10 +137,10 @@ Run that start command in a background job so the terminal is not blocked. Keep 
 
 | Tool | Version |
 |---|---|
-| Node | 22 (developed on 22.22.3) |
+| Node | 26 (developed on 26.15.0) |
 | pnpm | 12.26.0 (`packageManager` in `package.json`) |
 
-If Node 22 is missing, install it with what the machine already uses (`nvm`, `fnm`, `n`, Homebrew `node@22`, `winget install OpenJS.NodeJS.LTS`, or [nodejs.org](https://nodejs.org)). Then use Corepack for pnpm. Do not install pnpm with npm if Corepack can provide 12.26.0.
+If Node 26 is missing, install it with what the machine already uses (`nvm`, `fnm`, `n`, Homebrew `brew install node` (`node@26` is an alias), `winget install --id OpenJS.NodeJS.LTS --exact`, or [nodejs.org](https://nodejs.org)). Homebrew and winget may lag 26.15.0; use nvm, fnm, n, or nodejs.org when that security release is required. Official Linux binaries may need libatomic. Do not install pnpm with npm.
 
 ## Azure DevOps PAT and organization
 
@@ -194,7 +211,7 @@ To use the workflow in another project: copy this repo's `openspec/agents/` and 
 
 ## Humans, same path
 
-1. Install Node 22 and pnpm 12.26.0 as above.
+1. Install Node 26 and pnpm 12.26.0 as above.
 2. `pnpm install`
 3. Copy `.env.example` to `.env` (table above). Paste your PAT after `CLAUDE_ADO_PAT=` and your Azure DevOps organization name after `ADO_ORGANIZATION=`.
 4. Start with the start snippet for your shell.
