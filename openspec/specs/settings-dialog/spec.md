@@ -14,8 +14,8 @@ The header SHALL show a gear button. Its accessible name SHALL be "Settings". Th
 - **THEN** the header has a Settings gear, the tab list has no Settings tab, and the refresh icon is on the tab row
 
 #### Scenario: Selected tab stays
-- **WHEN** Team PRs is selected and the user opens Settings
-- **THEN** Team PRs remains the selected tab
+- **WHEN** Review code is selected and the user opens Settings
+- **THEN** Review code remains the selected tab
 
 ### Requirement: Settings modal
 The gear SHALL open a light modal with the roster search and the saved team. The modal SHALL close from a Close control, from a click on the backdrop, and from Escape. Closing SHALL leave the selected pull-request tab unchanged.

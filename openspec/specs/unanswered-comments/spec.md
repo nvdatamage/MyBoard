@@ -110,7 +110,7 @@ When the comment loads and the file text does not, the modal SHALL still show th
 - **THEN** the modal shows the full comment and says the code selection could not be loaded
 
 ### Requirement: Include all active comments
-"Comments on my PRs" SHALL show a checkbox labeled exactly `Include all active comments`. It SHALL be first in that tab's filter row. It SHALL be unchecked when the page opens. "Replies to my reviews", Approved PRs, and Open PRs SHALL NOT show that checkbox. The choice SHALL NOT be stored. Refresh SHALL keep it. A browser reload SHALL uncheck it.
+"Comments on my PRs" SHALL show a checkbox labeled exactly `Include all active comments`. It SHALL be first in that tab's filter row. It SHALL be unchecked when the page opens. "Replies to my reviews", Ready to merge, and Review code SHALL NOT show that checkbox. The choice SHALL NOT be stored. Refresh SHALL keep it. A browser reload SHALL uncheck it.
 
 #### Scenario: Default
 - **WHEN** the user opens Comments on my PRs

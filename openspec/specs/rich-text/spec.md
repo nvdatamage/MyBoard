@@ -51,10 +51,10 @@ The comment card SHALL show a formatted preview of the comment it attributes to 
 - **THEN** the modal shows the lines the card hid
 
 ### Requirement: Pull request card shows the description
-An Approved PRs card and a Needs my review card SHALL show the pull request description under the title when it contains non-whitespace text, limited to three lines. A description that is empty or only whitespace SHALL add no preview.
+A Ready to merge card SHALL show the pull request description under the title when it contains non-whitespace text, limited to three lines. A description that is empty or only whitespace SHALL add no preview.
 
 #### Scenario: Description present
-- **WHEN** a pull request on either tab has a description of `## Summary` followed by a blank line and `Ships the fix`
+- **WHEN** a pull request on Ready to merge has a description of `## Summary` followed by a blank line and `Ships the fix`
 - **THEN** the card shows a heading Summary and the line Ships the fix, and does not show the hash marks
 
 #### Scenario: Empty description
