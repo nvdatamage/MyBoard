@@ -162,6 +162,7 @@ export type PullRequestCard = {
   createdAt: string
   createdByCurrentUser?: boolean
   hasMergeConflicts: boolean
+  hasWaitingForAuthor: boolean
   author?: {
     name: string
     initials: string
@@ -538,6 +539,7 @@ function pullRequestCard(pr: PullRequest): PullRequestCard {
     creatorName: pr.creatorName,
     createdAt: pr.createdAt,
     hasMergeConflicts: pr.hasMergeConflicts,
+    hasWaitingForAuthor: pr.reviewers.some((reviewer) => reviewer.vote === -5),
   }
 }
 

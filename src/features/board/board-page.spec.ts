@@ -69,6 +69,7 @@ const approvedCard: PullRequestCard = {
   createdAt: "",
   createdByCurrentUser: true,
   hasMergeConflicts: false,
+  hasWaitingForAuthor: false,
 }
 
 const teammateApprovedCard: PullRequestCard = {
@@ -86,6 +87,7 @@ const teammateApprovedCard: PullRequestCard = {
   createdAt: "",
   createdByCurrentUser: false,
   hasMergeConflicts: false,
+  hasWaitingForAuthor: false,
 }
 
 const taggedCard: PullRequestCard = {
@@ -103,6 +105,7 @@ const taggedCard: PullRequestCard = {
   createdAt: "",
   createdByCurrentUser: false,
   hasMergeConflicts: false,
+  hasWaitingForAuthor: false,
   author: {
     name: "Riley Chen",
     initials: "RC",
@@ -152,6 +155,7 @@ const mineOpenCard: PullRequestCard = {
   createdAt: "",
   createdByCurrentUser: true,
   hasMergeConflicts: false,
+  hasWaitingForAuthor: false,
   author: {
     name: "Casey Nguyen",
     initials: "CN",
@@ -173,6 +177,7 @@ const teamCard: PullRequestCard = {
   createdAt: "",
   createdByCurrentUser: false,
   hasMergeConflicts: false,
+  hasWaitingForAuthor: false,
   author: {
     name: "Pat Lee",
     initials: "PL",
@@ -1653,6 +1658,475 @@ describe("board page", () => {
     expect(calls).toBe(before)
     fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
     expect(calls).toBe(before)
+  })
+
+  it("puts Waiting for author last on Review code and starts it unchecked", async () => {
+    render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    const labels = [
+      ...(document.querySelector('[role="tabpanel"]:not([hidden]) .tab-filters')?.querySelectorAll("label") ?? []),
+    ].map((node) => node.textContent?.replace(/\s+/g, " ").trim())
+    expect(labels.at(-1)).toBe("Waiting for author")
+    expect(labels).toEqual(["Only mine", "Group by author", "Include all PRs I am tagged in", "Waiting for author"])
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it("hides Waiting for author on Ready to merge and both comment tabs", async () => {
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          team: [teamCard],
+          replies: [replyCard],
+        }),
+      ),
+    )
+    await waitIdle()
+    expect(screen.queryByRole("checkbox", { name: "Waiting for author" })).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect(screen.queryByRole("checkbox", { name: "Waiting for author" })).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Replies to my reviews" }))
+    expect(screen.queryByRole("checkbox", { name: "Waiting for author" })).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect(screen.getByRole("checkbox", { name: "Waiting for author" })).toBeTruthy()
+  })
+
+  it("keeps Waiting for author checked after refresh and unchecked after remount", async () => {
+    const view = render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitIdle()
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(true)
+    view.unmount()
+    render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it("leaves Review code cards in place while Waiting for author is off", async () => {
+    render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect(screen.getByText(teamCard.title)).toBeTruthy()
+    expect(tabNotch("Review code")?.textContent).toBe("1")
+  })
+
+  it("keeps a Waiting for author card and drops other votes when the box is on", async () => {
+    const waiting = { ...teamCard, key: "wait-1", title: "Waiting one", hasWaitingForAuthor: true }
+    const vote0 = { ...teamCard, key: "vote-0", title: "No vote", hasWaitingForAuthor: false }
+    const vote5 = { ...teamCard, key: "vote-5", title: "Approved with comment", hasWaitingForAuthor: false }
+    const vote10 = { ...teamCard, key: "vote-10", title: "Approved", hasWaitingForAuthor: false }
+    const voteRejected = { ...teamCard, key: "vote-10-neg", title: "Rejected", hasWaitingForAuthor: false }
+    render(() =>
+      BoardPage(loaders({ ...payload, team: [waiting, vote0, vote5, vote10, voteRejected] })),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    const titles = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) article.card h2.title')].map((node) =>
+      node.textContent?.trim(),
+    )
+    expect(titles).toEqual(["Waiting one"])
+    expect(screen.queryByText("No vote")).toBeNull()
+    expect(screen.queryByText("Approved with comment")).toBeNull()
+    expect(screen.queryByText("Approved")).toBeNull()
+    expect(screen.queryByText("Rejected")).toBeNull()
+  })
+
+  it("hides a teammate Waiting for author card when Only mine is also on", async () => {
+    const teammateWaiting = {
+      ...teamCard,
+      key: "team-wait",
+      title: "Teammate waiting",
+      hasWaitingForAuthor: true,
+      createdByCurrentUser: false,
+    }
+    const mineWaiting = {
+      ...mineOpenCard,
+      key: "mine-wait",
+      title: "Mine waiting",
+      hasWaitingForAuthor: true,
+    }
+    render(() => BoardPage(loaders({ ...payload, team: [teammateWaiting, mineWaiting] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    expect(screen.queryByText("Teammate waiting")).toBeNull()
+    expect(screen.getByText("Mine waiting")).toBeTruthy()
+  })
+
+  it("keeps a tagged Waiting for author card when Include all PRs I am tagged in is also on", async () => {
+    const taggedWaiting = {
+      ...taggedCard,
+      title: "Tagged waiting",
+      hasWaitingForAuthor: true,
+    }
+    render(() =>
+      BoardPage({
+        loadPullRequests: async (_scope, includeTagged) =>
+          phaseOne({
+            ...payload,
+            team: [],
+            tagged: includeTagged ? [taggedWaiting] : [],
+          }),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
+    await waitFor(() => expect(screen.getByText("Tagged waiting")).toBeTruthy())
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(screen.getByText("Tagged waiting")).toBeTruthy()
+  })
+
+  it("keeps oldest-first among remaining Waiting for author cards", async () => {
+    const younger = {
+      ...teamCard,
+      key: "wait-young",
+      title: "Younger waiting",
+      createdAt: "2026-07-03T12:00:00Z",
+      hasWaitingForAuthor: true,
+    }
+    const older = {
+      ...teamCard,
+      key: "wait-old",
+      title: "Older waiting",
+      createdAt: "2026-07-01T12:00:00Z",
+      hasWaitingForAuthor: true,
+    }
+    const middleDropped = {
+      ...teamCard,
+      key: "middle-drop",
+      title: "Middle other vote",
+      createdAt: "2026-07-02T12:00:00Z",
+      hasWaitingForAuthor: false,
+    }
+    render(() => BoardPage(loaders({ ...payload, team: [younger, middleDropped, older] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    const titles = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) article.card h2.title')].map((node) =>
+      node.textContent?.trim(),
+    )
+    expect(titles).toEqual(["Older waiting", "Younger waiting"])
+  })
+
+  it("omits an author with no remaining Waiting for author cards and matches the Review code notch", async () => {
+    const patWaiting = {
+      ...teamCard,
+      key: "pat-wait",
+      title: "Pat waiting",
+      hasWaitingForAuthor: true,
+    }
+    const rileyWaiting = {
+      ...teamCard,
+      key: "riley-wait",
+      pullRequestId: 1911,
+      title: "Riley waiting",
+      creatorId: "user-riley",
+      creatorName: "Riley Chen",
+      hasWaitingForAuthor: true,
+      author: { name: "Riley Chen", initials: "RC" },
+    }
+    const patOther = {
+      ...teamCard,
+      key: "pat-other",
+      pullRequestId: 1912,
+      title: "Pat other vote",
+      hasWaitingForAuthor: false,
+    }
+    const caseyOther = {
+      ...mineOpenCard,
+      key: "casey-other",
+      title: "Casey other vote",
+      hasWaitingForAuthor: false,
+    }
+    render(() =>
+      BoardPage(loaders({ ...payload, team: [patWaiting, rileyWaiting, patOther, caseyOther] })),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect(tabNotch("Review code")?.textContent).toBe("2")
+    const headings = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) .pr-section-heading')].map((node) =>
+      node.textContent?.trim(),
+    )
+    expect(headings).toEqual(["Pat Lee", "Riley Chen"])
+    expect(screen.queryByRole("heading", { name: "Casey Nguyen" })).toBeNull()
+  })
+
+  it("shows Nothing matches when Waiting for author leaves no Review code cards", async () => {
+    render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.textContent).toContain(emptyTabMessage)
+    expect(panel?.querySelector("article.card")).toBeNull()
+    expect(tabNotch("Review code")?.textContent).toBe("0")
+  })
+
+  it("hides Waiting for author on Wounded pipelines", async () => {
+    render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    expect(screen.queryByRole("checkbox", { name: "Waiting for author" })).toBeNull()
+  })
+
+  it("leaves Waiting for author unchecked when the board first opens on Review code", async () => {
+    render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    expect(screen.queryByRole("checkbox", { name: "Waiting for author" })).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it("keeps Waiting for author checked after refresh", async () => {
+    render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitIdle()
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it("clears Waiting for author after a full remount", async () => {
+    const view = render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    view.unmount()
+    render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it("does not write Waiting for author into the document cookie", async () => {
+    render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(document.cookie).not.toMatch(/waiting/i)
+  })
+
+  it("does not refetch when Waiting for author is toggled", async () => {
+    let calls = 0
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => {
+          calls += 1
+          return phaseOne({ ...payload, team: [teamCard] })
+        },
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    const before = calls
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(calls).toBe(before)
+  })
+
+  it("keeps Waiting for author checked when leaving Review code and returning", async () => {
+    const waiting = { ...teamCard, title: "Waiting one", hasWaitingForAuthor: true }
+    render(() => BoardPage(loaders({ ...payload, team: [waiting, teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(panelTitles()).toEqual(["Waiting one"])
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
+    expect(screen.queryByRole("checkbox", { name: "Waiting for author" })).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(true)
+    expect(panelTitles()).toEqual(["Waiting one"])
+  })
+
+  it("leaves both waiting and other-vote cards in place while Waiting for author is off", async () => {
+    const waiting = { ...teamCard, key: "wait-1", title: "Waiting one", hasWaitingForAuthor: true }
+    render(() => BoardPage(loaders({ ...payload, team: [waiting, teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect(panelTitles()).toEqual(["Waiting one", "Team change"])
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it("keeps one card with a Waiting for author vote when the box is on", async () => {
+    const waiting = { ...teamCard, key: "wait-1", title: "Waiting one", hasWaitingForAuthor: true }
+    render(() => BoardPage(loaders({ ...payload, team: [waiting, teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(panelTitles()).toEqual(["Waiting one"])
+    expect(screen.getAllByText("Waiting one")).toHaveLength(1)
+  })
+
+  it("keeps one card when that pull request has two Waiting for author votes", async () => {
+    const waiting = { ...teamCard, key: "wait-two", title: "Two waiting votes", hasWaitingForAuthor: true }
+    render(() => BoardPage(loaders({ ...payload, team: [waiting] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(panelTitles()).toEqual(["Two waiting votes"])
+    expect(document.querySelectorAll('[role="tabpanel"]:not([hidden]) article.card')).toHaveLength(1)
+  })
+
+  it.each([
+    ["No vote", 0],
+    ["Approved with comment", 5],
+    ["Approved", 10],
+    ["Rejected", -10],
+  ] as const)("drops a mapped vote %s card when Waiting for author is on", async (title, vote) => {
+    const waiting = { ...teamCard, key: "wait-1", title: "Waiting one", hasWaitingForAuthor: true }
+    const other = { ...teamCard, key: `vote-${vote}`, title, hasWaitingForAuthor: false }
+    render(() => BoardPage(loaders({ ...payload, team: [waiting, other] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(screen.queryByText(title)).toBeNull()
+    expect(screen.getByText("Waiting one")).toBeTruthy()
+  })
+
+  it("drops a nested group-member Waiting for author card when the box is on", async () => {
+    const nestedOnly = { ...teamCard, key: "nested", title: "Nested group member", hasWaitingForAuthor: false }
+    render(() => BoardPage(loaders({ ...payload, team: [nestedOnly] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(screen.queryByText("Nested group member")).toBeNull()
+    expect(document.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain(emptyTabMessage)
+  })
+
+  it("keeps a declined reviewer Waiting for author card when the box is on", async () => {
+    const declined = { ...teamCard, key: "declined", title: "Declined waiting", hasWaitingForAuthor: true }
+    render(() => BoardPage(loaders({ ...payload, team: [declined, teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(panelTitles()).toEqual(["Declined waiting"])
+  })
+
+  it("restores the Review code list when Waiting for author is unchecked", async () => {
+    const waiting = { ...teamCard, key: "wait-1", title: "Waiting one", hasWaitingForAuthor: true }
+    render(() => BoardPage(loaders({ ...payload, team: [waiting, teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(panelTitles()).toEqual(["Waiting one"])
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(panelTitles()).toEqual(["Waiting one", "Team change"])
+  })
+
+  it("keeps Only mine and Waiting for author both checked", async () => {
+    const mineWaiting = { ...mineOpenCard, title: "Mine waiting", hasWaitingForAuthor: true }
+    const teammateWaiting = { ...teamCard, title: "Teammate waiting", hasWaitingForAuthor: true }
+    render(() => BoardPage(loaders({ ...payload, team: [mineWaiting, teammateWaiting] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    expect((screen.getByRole("checkbox", { name: "Only mine" }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(true)
+    expect(panelTitles()).toEqual(["Mine waiting"])
+  })
+
+  it("still hides a teammate Waiting for author card when Only mine is checked first", async () => {
+    const mineWaiting = { ...mineOpenCard, title: "Mine waiting", hasWaitingForAuthor: true }
+    const teammateWaiting = { ...teamCard, title: "Teammate waiting", hasWaitingForAuthor: true }
+    render(() => BoardPage(loaders({ ...payload, team: [mineWaiting, teammateWaiting] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(screen.queryByText("Teammate waiting")).toBeNull()
+    expect(screen.getByText("Mine waiting")).toBeTruthy()
+  })
+
+  it("drops a tagged card without Waiting for author when both tag and waiting filters are on", async () => {
+    const taggedWaiting = { ...taggedCard, title: "Tagged waiting", hasWaitingForAuthor: true }
+    const taggedOther = {
+      ...taggedCard,
+      key: "p-tagged-other",
+      pullRequestId: 1916,
+      title: "Tagged other vote",
+      hasWaitingForAuthor: false,
+    }
+    render(() =>
+      BoardPage({
+        loadPullRequests: async (_scope, includeTagged) =>
+          phaseOne({
+            ...payload,
+            team: [],
+            tagged: includeTagged ? [taggedWaiting, taggedOther] : [],
+          }),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
+    await waitFor(() => expect(screen.getByText("Tagged waiting")).toBeTruthy())
+    expect(screen.getByText("Tagged other vote")).toBeTruthy()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect((screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }) as HTMLInputElement).checked).toBe(
+      true,
+    )
+    expect((screen.getByRole("checkbox", { name: "Waiting for author" }) as HTMLInputElement).checked).toBe(true)
+    expect(panelTitles()).toEqual(["Tagged waiting"])
+    expect(screen.queryByText("Tagged other vote")).toBeNull()
+  })
+
+  it("matches the Review code notch to remaining Waiting for author cards without grouping", async () => {
+    const first = { ...teamCard, key: "wait-a", title: "Waiting A", hasWaitingForAuthor: true }
+    const second = {
+      ...teamCard,
+      key: "wait-b",
+      pullRequestId: 1911,
+      title: "Waiting B",
+      hasWaitingForAuthor: true,
+    }
+    const other = { ...teamCard, key: "other", pullRequestId: 1912, title: "Other vote", hasWaitingForAuthor: false }
+    render(() => BoardPage(loaders({ ...payload, team: [first, second, other] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    expect(panelTitles()).toEqual(["Waiting A", "Waiting B"])
+    expect(tabNotch("Review code")?.textContent).toBe("2")
+  })
+
+  it("omits an author section that has only dropped Waiting for author cards", async () => {
+    const patWaiting = { ...teamCard, key: "pat-wait", title: "Pat waiting", hasWaitingForAuthor: true }
+    const caseyOther = { ...mineOpenCard, title: "Casey other vote", hasWaitingForAuthor: false }
+    render(() => BoardPage(loaders({ ...payload, team: [patWaiting, caseyOther] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect(panelSectionHeadings()).toEqual(["Pat Lee"])
+    expect(screen.queryByRole("heading", { name: "Casey Nguyen" })).toBeNull()
+    expect(screen.getByText("Pat waiting")).toBeTruthy()
+    expect(screen.queryByText("Casey other vote")).toBeNull()
+  })
+
+  it("does not hide Ready to merge cards when Waiting for author is on", async () => {
+    const waiting = { ...teamCard, title: "Waiting one", hasWaitingForAuthor: true }
+    render(() => BoardPage(loaders({ ...payload, approved: [approvedCard], team: [waiting, teamCard] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Waiting for author" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+    expect(tabNotch("Ready to merge")?.textContent).toBe("1")
   })
 
   it("lists two project failures in the fetch notice and does not open Settings", async () => {

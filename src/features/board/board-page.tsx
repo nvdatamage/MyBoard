@@ -225,6 +225,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
   const [approvedOnlyMine, setApprovedOnlyMine] = createSignal(false)
   const [approvedGroupByAuthor, setApprovedGroupByAuthor] = createSignal(false)
   const [openOnlyMine, setOpenOnlyMine] = createSignal(false)
+  const [openWaitingForAuthor, setOpenWaitingForAuthor] = createSignal(false)
   const [openGroupByAuthor, setOpenGroupByAuthor] = createSignal(false)
   const [openTagged, setOpenTagged] = createSignal(false)
   const [includeAllActive, setIncludeAllActive] = createSignal(false)
@@ -528,7 +529,8 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
     const team = lists().team ?? []
     const tagged = openTagged() && !openOnlyMine() ? (lists().tagged ?? []) : []
     const cards = orderPullRequestsByAge(tagged.length > 0 ? [...team, ...tagged] : team)
-    return openOnlyMine() ? cards.filter((card) => card.createdByCurrentUser) : cards
+    const mine = openOnlyMine() ? cards.filter((card) => card.createdByCurrentUser) : cards
+    return openWaitingForAuthor() ? mine.filter((card) => card.hasWaitingForAuthor) : mine
   }
 
   function pullRequestCards(tab: BoardTabId) {
@@ -755,6 +757,14 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
                       }}
                     />
                     Include all PRs I am tagged in
+                  </label>
+                  <label class="group-by-pr">
+                    <input
+                      type="checkbox"
+                      checked={openWaitingForAuthor()}
+                      onChange={(event) => setOpenWaitingForAuthor(event.currentTarget.checked)}
+                    />
+                    Waiting for author
                   </label>
                 </div>
               </Show>

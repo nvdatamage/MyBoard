@@ -722,6 +722,137 @@ describe("team pull requests", () => {
     expect(cards[0]?.author).toBeTruthy()
   })
 
+  it("sets hasWaitingForAuthor when one mapped reviewer voted -5", () => {
+    const cards = teamPullRequests(
+      [pr({ creatorId: teammate, reviewers: [reviewer({ id: "rev-1", vote: -5 })] })],
+      me,
+      [teammate],
+    )
+    expect(cards[0]?.hasWaitingForAuthor).toBe(true)
+    expect(cards[0]).not.toHaveProperty("reviewers")
+  })
+
+  it("sets hasWaitingForAuthor once when two mapped reviewers voted -5", () => {
+    const cards = teamPullRequests(
+      [
+        pr({
+          creatorId: teammate,
+          reviewers: [reviewer({ id: "rev-1", vote: -5 }), reviewer({ id: "rev-2", vote: -5 })],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.hasWaitingForAuthor).toBe(true)
+    expect(cards[0]).not.toHaveProperty("reviewers")
+  })
+
+  it.each([0, 5, 10, -10])("does not set hasWaitingForAuthor for mapped vote %s", (vote) => {
+    const cards = teamPullRequests(
+      [
+        pr({
+          creatorId: teammate,
+          reviewers: [
+            reviewer({ id: "rev-1", vote, isRequired: vote === 10 }),
+            reviewer({ id: "rev-2", vote: 0, isRequired: true }),
+          ],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.hasWaitingForAuthor).toBe(false)
+  })
+
+  it("does not set hasWaitingForAuthor when there are no reviewers", () => {
+    const cards = teamPullRequests([pr({ creatorId: teammate, reviewers: [] })], me, [teammate])
+    expect(cards[0]?.hasWaitingForAuthor).toBe(false)
+  })
+
+  it("sets hasWaitingForAuthor when a mapped -5 sits next to other votes", () => {
+    const cards = teamPullRequests(
+      [
+        pr({
+          creatorId: teammate,
+          reviewers: [reviewer({ id: "rev-1", vote: 10, isRequired: true }), reviewer({ id: "rev-2", vote: -5 })],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.hasWaitingForAuthor).toBe(true)
+  })
+
+  it("does not set hasWaitingForAuthor from nested votedFor -5", () => {
+    const cards = teamPullRequests(
+      [
+        pr({
+          creatorId: teammate,
+          reviewers: [
+            {
+              ...reviewer({ id: "group-1", vote: 0 }),
+              votedFor: [{ id: "nested", vote: -5 }],
+            } as Reviewer,
+          ],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards[0]?.hasWaitingForAuthor).toBe(false)
+  })
+
+  it("sets hasWaitingForAuthor from a group reviewer's own -5 even when nested members voted 10", () => {
+    const cards = teamPullRequests(
+      [
+        pr({
+          creatorId: teammate,
+          reviewers: [
+            {
+              ...reviewer({ id: "group-1", vote: -5 }),
+              votedFor: [{ id: "nested", vote: 10 }],
+            } as Reviewer,
+          ],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards[0]?.hasWaitingForAuthor).toBe(true)
+  })
+
+  it("sets hasWaitingForAuthor when a declined mapped reviewer still voted -5", () => {
+    const cards = teamPullRequests(
+      [
+        pr({
+          creatorId: teammate,
+          reviewers: [reviewer({ id: "rev-1", vote: -5, hasDeclined: true })],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards[0]?.hasWaitingForAuthor).toBe(true)
+  })
+
+  it("does not set hasWaitingForAuthor when a declined reviewer voted 0", () => {
+    const cards = teamPullRequests(
+      [
+        pr({
+          creatorId: teammate,
+          reviewers: [reviewer({ id: "rev-1", vote: 0, hasDeclined: true })],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.hasWaitingForAuthor).toBe(false)
+  })
+
   it("omits an outside creator who has a teammate reviewer", () => {
     expect(
       teamPullRequests(
@@ -900,6 +1031,42 @@ describe("tagged open pull requests", () => {
     expect(approvedPullRequests(source, me, [teammate])).toHaveLength(0)
     expect(teamPullRequests(source, me, [teammate])).toHaveLength(0)
     expect(taggedPullRequests(source, me, [teammate])).toHaveLength(1)
+  })
+
+  it("sets hasWaitingForAuthor on a tagged card whose mapped reviewer voted -5", () => {
+    const cards = taggedPullRequests(
+      [
+        pr({
+          creatorId: outsider,
+          reviewers: [reviewer({ id: me, vote: -5 })],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.hasWaitingForAuthor).toBe(true)
+    expect(cards[0]).not.toHaveProperty("reviewers")
+  })
+
+  it("does not set hasWaitingForAuthor on a tagged card from nested votedFor -5", () => {
+    const cards = taggedPullRequests(
+      [
+        pr({
+          creatorId: outsider,
+          reviewers: [
+            {
+              ...reviewer({ id: me, vote: 0 }),
+              votedFor: [{ id: "nested", vote: -5 }],
+            } as Reviewer,
+          ],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.hasWaitingForAuthor).toBe(false)
   })
 
   it("does not skip tagged cards in openCards when votes would pass isApproved", () => {

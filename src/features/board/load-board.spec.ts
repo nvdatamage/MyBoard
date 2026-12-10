@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { missingTokenMessage, rosterReadFailureMessage, type PullRequest } from "~/modules/board-policy/board-policy"
+import {
+  missingTokenMessage,
+  rosterReadFailureMessage,
+  type PullRequest,
+  type Reviewer,
+} from "~/modules/board-policy/board-policy"
 import type { AdoReader, BoardRead, PullRequestScope } from "~/server/ado/client"
 import { loadBoard, loadPullRequests, loadThreads, loadWoundedPipelines } from "./load-board"
 
@@ -80,6 +85,32 @@ function boardValue(): BoardRead {
     ],
     failedProjects: [],
     teammateIds: [teammate],
+  }
+}
+
+function adoReader(read: BoardRead): AdoReader {
+  return {
+    async readPullRequests() {
+      return { ok: true, value: read }
+    },
+    async readThreads() {
+      return { ok: true, value: read }
+    },
+    async readBoard() {
+      return this.readPullRequests()
+    },
+    async loadCode() {
+      return { ok: true, value: { comments: [], codeFailed: false } }
+    },
+    async replyToThread() {
+      return { ok: false, message: "unused" }
+    },
+    async resolveThread() {
+      return { ok: false, message: "unused" }
+    },
+    async readWoundedPipelines() {
+      return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
+    },
   }
 }
 
@@ -222,13 +253,133 @@ describe("loadBoard", () => {
     expect(first.ok).toBe(true)
     if (!first.ok) return
     expect(first.value.team[0]?.author?.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
+    expect(first.value.team[0]?.hasWaitingForAuthor).toBe(false)
     expect(first.value.approved[0]?.author).toBeUndefined()
+    expect(first.value.approved[0]?.hasWaitingForAuthor).toBe(false)
     expect(first.value.displayName).toBe("Casey Nguyen")
     const result = await loadBoard(reader)
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.value.team[0]?.author?.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
+    expect(result.value.team[0]?.hasWaitingForAuthor).toBe(false)
     expect(result.value.approved[0]?.author).toBeUndefined()
+  })
+
+  it("keeps hasWaitingForAuthor through the team card proxy", async () => {
+    const read: BoardRead = {
+      ...boardValue(),
+      pullRequests: [
+        pullRequest({
+          id: 1910,
+          creatorId: teammate,
+          creatorName: "Pat Lee",
+          creatorImageUrl: "https://example.test/pat.png",
+          title: "Team change",
+          reviewers: [{ id: "rev-wait", vote: -5, isRequired: false, hasDeclined: false }],
+          threads: [],
+        }),
+      ],
+    }
+    const reader: AdoReader = {
+      async readPullRequests() {
+        return { ok: true, value: read }
+      },
+      async readThreads() {
+        return { ok: true, value: read }
+      },
+      async readBoard() {
+        return this.readPullRequests()
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
+      },
+    }
+    const first = await loadPullRequests(reader)
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.team[0]?.hasWaitingForAuthor).toBe(true)
+    expect(first.value.team[0]).not.toHaveProperty("reviewers")
+  })
+
+  it("keeps one team card when two mapped reviewers voted -5", async () => {
+    const first = await loadPullRequests(
+      adoReader({
+        ...boardValue(),
+        pullRequests: [
+          pullRequest({
+            id: 1910,
+            creatorId: teammate,
+            creatorName: "Pat Lee",
+            title: "Team change",
+            reviewers: [
+              { id: "rev-a", vote: -5, isRequired: false, hasDeclined: false },
+              { id: "rev-b", vote: -5, isRequired: false, hasDeclined: false },
+            ],
+            threads: [],
+          }),
+        ],
+      }),
+    )
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.team).toHaveLength(1)
+    expect(first.value.team[0]?.hasWaitingForAuthor).toBe(true)
+  })
+
+  it("does not set hasWaitingForAuthor from nested votedFor -5 through the loader", async () => {
+    const first = await loadPullRequests(
+      adoReader({
+        ...boardValue(),
+        pullRequests: [
+          pullRequest({
+            id: 1910,
+            creatorId: teammate,
+            creatorName: "Pat Lee",
+            title: "Team change",
+            reviewers: [
+              {
+                ...({ id: "group-1", vote: 0, isRequired: false, hasDeclined: false } satisfies Reviewer),
+                votedFor: [{ id: "nested", vote: -5 }],
+              } as Reviewer,
+            ],
+            threads: [],
+          }),
+        ],
+      }),
+    )
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.team[0]?.hasWaitingForAuthor).toBe(false)
+  })
+
+  it("sets hasWaitingForAuthor when a declined reviewer still voted -5 through the loader", async () => {
+    const first = await loadPullRequests(
+      adoReader({
+        ...boardValue(),
+        pullRequests: [
+          pullRequest({
+            id: 1910,
+            creatorId: teammate,
+            creatorName: "Pat Lee",
+            title: "Team change",
+            reviewers: [{ id: "rev-wait", vote: -5, isRequired: false, hasDeclined: true }],
+            threads: [],
+          }),
+        ],
+      }),
+    )
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.team[0]?.hasWaitingForAuthor).toBe(true)
   })
 
   it("threads empty owner displayName from BoardRead and does not invent a teammate name", async () => {

@@ -70,6 +70,14 @@ describe("mapper", () => {
     expect(reviewers).toEqual([{ id: "group-1", vote: 10, isRequired: true, hasDeclined: false }])
   })
 
+  it("does not flatten a nested Waiting for author vote into mapped reviewers", () => {
+    const reviewers = mapReviewers([
+      { id: "group-1", vote: 0, votedFor: [{ id: "nested-user", vote: -5 }] },
+    ])
+    expect(reviewers).toEqual([{ id: "group-1", vote: 0, isRequired: false, hasDeclined: false }])
+    expect(reviewers.some((reviewer) => reviewer.vote === -5)).toBe(false)
+  })
+
   it("takes a work item's project from its URL", () => {
     expect(workItemProjectFromUrl("https://dev.azure.com/example/OtherProject/_apis/wit/workItems/12")).toBe(
       "OtherProject",
