@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from "solid-js"
+import { AuthorAvatar } from "./author-avatar"
 import { CommentCard } from "./comment-card"
 import { CommentDialog } from "./comment-dialog"
 import { PullRequestCard } from "./pull-request-card"
@@ -8,6 +9,7 @@ import {
   applyReply,
   dropResolved,
   emptyTabMessage,
+  initials,
   orderPullRequestsByAge,
   type CodeContextInput,
   type CodeContextValue,
@@ -210,6 +212,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
   const [openTagged, setOpenTagged] = createSignal(false)
   const [includeAllActive, setIncludeAllActive] = createSignal(false)
   const [currentUserId, setCurrentUserId] = createSignal("")
+  const [owner, setOwner] = createSignal<{ displayName: string; imageUrl?: string } | null>(null)
   const [writing, setWriting] = createSignal(false)
   let holdTimer: ReturnType<typeof setTimeout> | undefined
   let listed: TabLists = {}
@@ -278,6 +281,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
       return
     }
     setCurrentUserId(first.value.userId)
+    setOwner({ displayName: first.value.displayName, imageUrl: first.value.imageUrl })
     const threadInput: ThreadPhaseInput = {
       userId: first.value.userId,
       pullRequests: first.value.pullRequests,
@@ -495,7 +499,18 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
     <>
       <header class="bar">
         <div class="bar-inner od-row">
-          <h1 class="brand od-fill">MyBoard</h1>
+          <div class="od-row od-fill">
+            <Show when={owner()}>
+              {(me) => (
+                <AuthorAvatar
+                  name={me().displayName}
+                  initials={initials(me().displayName)}
+                  imageUrl={me().imageUrl}
+                />
+              )}
+            </Show>
+            <h1 class="brand">MyBoard</h1>
+          </div>
           <Show when={errors().length > 0}>
             <div class="fetch-notice od-fixed">
               <button

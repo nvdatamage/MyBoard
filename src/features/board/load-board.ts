@@ -24,6 +24,8 @@ export type PullRequestPhasePayload = {
   tagged: PullRequestCard[]
   errors: string[]
   userId: string
+  displayName: string
+  imageUrl?: string
   pullRequests: PullRequest[]
   failedProjects: string[]
   rosterError?: string
@@ -90,6 +92,8 @@ export async function loadPullRequests(
       tagged: read.value.rosterError ? [] : tagged,
       errors: phaseErrors(read.value.failedProjects, read.value.rosterError),
       userId: read.value.userId,
+      displayName: read.value.displayName ?? "",
+      imageUrl: read.value.imageUrl,
       pullRequests: read.value.pullRequests,
       failedProjects: read.value.failedProjects,
       rosterError: read.value.rosterError,
@@ -120,6 +124,8 @@ export async function loadBoard(reader: AdoReader): Promise<Result<BoardPayload>
   if (!first.ok) return first
   const second = await loadThreads(reader, {
     userId: first.value.userId,
+    displayName: first.value.displayName,
+    imageUrl: first.value.imageUrl,
     pullRequests: first.value.pullRequests,
     failedProjects: first.value.failedProjects,
     rosterError: first.value.rosterError,

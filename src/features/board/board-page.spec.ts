@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BoardPage, boardTabs, tabReadyHoldMs } from "./board-page"
@@ -209,6 +211,8 @@ function phaseOne(board: BoardPayload, failedProjects: string[] = []): Result<Pu
     tagged: board.tagged,
     errors: board.errors,
     userId: "user-me",
+    displayName: "Casey Nguyen",
+    imageUrl: "/api/avatar?url=" + encodeURIComponent("https://dev.azure.com/example/_api/_common/identityImage?id=user-me"),
     pullRequests: [],
     failedProjects,
   })
@@ -306,6 +310,192 @@ describe("board page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }))
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
     expect(screen.getByRole("tab", { name: "Review code" }).getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("places the owner avatar left of MyBoard after a successful load", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    const header = document.querySelector("header")
+    const heading = screen.getByRole("heading", { name: "MyBoard" })
+    const avatar = header?.querySelector(".avatar")
+    expect(avatar).toBeTruthy()
+    if (!avatar) return
+    expect(avatar.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(avatar?.closest("button")).toBeNull()
+    expect(header?.contains(screen.getByRole("button", { name: "Settings" }))).toBe(true)
+    expect(heading.textContent).toBe("MyBoard")
+  })
+
+  it("omits the header avatar when the first load fails", async () => {
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => ({ ok: false, message: "Could not read Azure DevOps." }),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await screen.findByRole("button", { name: "Fetch problems" })
+    const header = document.querySelector("header")
+    expect(header?.querySelector(".avatar")).toBeNull()
+    expect(screen.getByRole("heading", { name: "MyBoard" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Settings" })).toBeTruthy()
+  })
+
+  it("shows initials in the header avatar when the owner has no image", async () => {
+    const first = phaseOne(payload)
+    if (!first.ok) return
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => ok({ ...first.value, imageUrl: undefined }),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    expect(document.querySelector("header .avatar")?.textContent).toBe("CN")
+    expect(document.querySelector("header .avatar img")).toBeNull()
+  })
+
+  it("shows a question mark in the header avatar when the display name is empty", async () => {
+    const first = phaseOne(payload)
+    if (!first.ok) return
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => ok({ ...first.value, displayName: "", imageUrl: undefined }),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    expect(document.querySelector("header .avatar")?.textContent).toBe("?")
+  })
+
+  it("sits the 48px square owner icon immediately left of MyBoard", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    const heading = screen.getByRole("heading", { name: "MyBoard" })
+    const avatar = document.querySelector("header .avatar")
+    expect(avatar).toBeTruthy()
+    if (!avatar) return
+    expect(avatar.nextElementSibling).toBe(heading)
+    expect(avatar.getAttribute("aria-hidden")).toBe("true")
+    const css = readFileSync(join(process.cwd(), "src/styles/app.css"), "utf8")
+    expect(css).toMatch(/\.avatar\s*\{[^}]*width:\s*48px/)
+    expect(css).toMatch(/\.avatar\s*\{[^}]*height:\s*48px/)
+    expect(css).not.toMatch(/\.avatar\s*\{[^}]*border-radius/)
+  })
+
+  it("omits the header icon until the PR load returns identity", async () => {
+    const first = deferred<Result<PullRequestPhasePayload>>()
+    render(() =>
+      BoardPage({
+        loadPullRequests: () => first.promise,
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    expect(document.querySelector("header .avatar")).toBeNull()
+    expect(screen.getByRole("heading", { name: "MyBoard" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Settings" })).toBeTruthy()
+    first.resolve(phaseOne(payload))
+    await waitIdle()
+    expect(document.querySelector("header .avatar")).toBeTruthy()
+  })
+
+  it("does not open Settings from the owner icon and keeps the heading as MyBoard only", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    const avatar = document.querySelector("header .avatar")
+    expect(avatar).toBeTruthy()
+    if (!avatar) return
+    fireEvent.click(avatar)
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "MyBoard" }).textContent).toBe("MyBoard")
+    expect(document.querySelector("header")?.textContent).not.toMatch(/Casey Nguyen/)
+  })
+
+  it("uses the PR-load owner photo URL even when listTeam returns a different Me", async () => {
+    const first = phaseOne(payload)
+    if (!first.ok) return
+    const listTeam = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        teammates: [],
+        me: {
+          id: "user-other",
+          displayName: "Pat Lee",
+          imageUrl: "/api/avatar?url=" + encodeURIComponent("https://example.test/pat.png"),
+        },
+      },
+    }))
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => first,
+        loadThreads: async () => phaseTwo(payload),
+        listTeam,
+      }),
+    )
+    await waitIdle()
+    const img = document.querySelector("header .avatar img")
+    expect(img?.getAttribute("src")).toBe(first.value.imageUrl)
+    expect(img?.getAttribute("src")).toContain("/api/avatar?url=")
+    expect(img?.getAttribute("src")).toContain("identityImage")
+    expect(img?.getAttribute("src")).not.toContain("MemberAvatars")
+    expect(img?.getAttribute("src")).not.toContain("pat.png")
+    expect(document.querySelector("header")?.textContent).not.toMatch(/Pat Lee/)
+  })
+
+  it("does not take the header identity from a teammate card author", async () => {
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          team: [teamCard],
+        }),
+      ),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect(screen.getByText("Pat Lee")).toBeTruthy()
+    const headerImg = document.querySelector("header .avatar img")
+    const src = headerImg?.getAttribute("src") ?? ""
+    expect(src).toContain("identityImage")
+    expect(src).toContain(encodeURIComponent("id=user-me"))
+    expect(src).not.toContain("pat.png")
+    expect(document.querySelector("header")?.textContent).not.toMatch(/Pat Lee/)
+  })
+
+  it("falls back to initials when the owner photo errors", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    const img = document.querySelector("header .avatar img")
+    expect(img).toBeTruthy()
+    if (!img) return
+    fireEvent.error(img)
+    expect(document.querySelector("header .avatar")?.textContent).toBe("CN")
+    expect(document.querySelector("header .avatar img")).toBeNull()
+  })
+
+  it("matches the Settings Me avatar square after listTeam loads Me", async () => {
+    const first = phaseOne(payload)
+    if (!first.ok) return
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => first,
+        loadThreads: async () => phaseTwo(payload),
+        listTeam: async () => ({
+          ok: true,
+          value: {
+            teammates: [],
+            me: { id: "user-me", displayName: "Casey Nguyen", imageUrl: first.value.imageUrl },
+          },
+        }),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    await screen.findByText("You are always included on your own team.")
+    const headerAvatar = document.querySelector("header .avatar")
+    const meAvatar = document.querySelector(".settings-person .avatar")
+    expect(headerAvatar?.className).toBe(meAvatar?.className)
   })
 
   it("closes Settings from a click on the dialog and keeps Review code selected", async () => {
@@ -525,6 +715,7 @@ describe("board page", () => {
         tagged: [],
         errors: ["Could not read project Alpha."],
         userId: "user-me",
+        displayName: "Casey Nguyen",
         pullRequests: [],
         failedProjects: ["Alpha"],
       }),
@@ -1261,6 +1452,7 @@ describe("board page", () => {
     render(() => BoardPage(loaders({ ...payload, approved: [approvedCard, teammateApprovedCard] })))
     await waitIdle()
     const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(document.querySelector("header .avatar")).toBeTruthy()
     expect(panel?.querySelector("article.card .avatar")).toBeNull()
     expect(panel?.querySelector("article.card .name")).toBeNull()
     expect(screen.queryByText("Casey Nguyen")).toBeNull()

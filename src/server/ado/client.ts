@@ -71,6 +71,8 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 export type BoardRead = {
   userId: string
+  displayName?: string
+  imageUrl?: string
   pullRequests: PullRequest[]
   failedProjects: string[]
   teammateIds?: string[]
@@ -262,6 +264,8 @@ export function createAdoReader(options: AdoReaderOptions = {}): AdoReader {
       const connection = connectionDataSchema.parse(json)
       const userId = connection.authenticatedUser.id
       if (!userId) return { ok: false, message: rejectedTokenMessage }
+      const displayName = identityDisplayName(connection.authenticatedUser)
+      const imageUrl = avatarSrc(identityImageUrl(userId, organization))
       const projects = await listAll(`${base}/_apis/projects`, token, (body) => collectionSchema(projectSchema).parse(body).value ?? [])
       const perProject = await mapLimit(projects, projectConcurrency, async (project) => {
         try {
@@ -287,7 +291,7 @@ export function createAdoReader(options: AdoReaderOptions = {}): AdoReader {
           pullRequests.push(item)
         }
       }
-      return { ok: true, value: { userId, pullRequests, failedProjects, teammateIds, rosterError } }
+      return { ok: true, value: { userId, displayName, imageUrl, pullRequests, failedProjects, teammateIds, rosterError } }
     } catch (error) {
       if (error instanceof AdoAuthError) return { ok: false, message: rejectedTokenMessage }
       return { ok: false, message: error instanceof Error ? error.message : "Azure DevOps request failed." }
@@ -325,6 +329,8 @@ export function createAdoReader(options: AdoReaderOptions = {}): AdoReader {
         ok: true,
         value: {
           userId: input.userId,
+          displayName: input.displayName,
+          imageUrl: input.imageUrl,
           pullRequests,
           failedProjects,
           teammateIds: input.teammateIds,

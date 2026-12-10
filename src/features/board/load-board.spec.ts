@@ -48,6 +48,8 @@ function pullRequest(partial: Partial<PullRequest> = {}): PullRequest {
 function boardValue(): BoardRead {
   return {
     userId: me,
+    displayName: "Casey Nguyen",
+    imageUrl: "/api/avatar?url=" + encodeURIComponent("https://dev.azure.com/example/_api/_common/identityImage?id=user-me"),
     pullRequests: [
       pullRequest({ threads: [] }),
       pullRequest({
@@ -153,11 +155,19 @@ describe("loadBoard", () => {
     if (!first.ok) return
     expect(first.value.approved).toHaveLength(1)
     expect(first.value.team).toHaveLength(1)
+    expect(first.value.displayName).toBe("Casey Nguyen")
+    expect(first.value.imageUrl).toBe(
+      "/api/avatar?url=" + encodeURIComponent("https://dev.azure.com/example/_api/_common/identityImage?id=user-me"),
+    )
+    expect(first.value.imageUrl).toContain("identityImage")
+    expect(first.value.imageUrl).not.toContain("MemberAvatars")
     expect("pending" in first.value).toBe(false)
     expect("unanswered" in first.value).toBe(false)
     expect("replies" in first.value).toBe(false)
     const second = await loadThreads(reader, {
       userId: first.value.userId,
+      displayName: first.value.displayName,
+      imageUrl: first.value.imageUrl,
       pullRequests: first.value.pullRequests,
       failedProjects: first.value.failedProjects,
     })
@@ -207,11 +217,44 @@ describe("loadBoard", () => {
     if (!first.ok) return
     expect(first.value.team[0]?.author?.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
     expect(first.value.approved[0]?.author).toBeUndefined()
+    expect(first.value.displayName).toBe("Casey Nguyen")
     const result = await loadBoard(reader)
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.value.team[0]?.author?.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
     expect(result.value.approved[0]?.author).toBeUndefined()
+  })
+
+  it("threads empty owner displayName from BoardRead and does not invent a teammate name", async () => {
+    const reader: AdoReader = {
+      async readPullRequests() {
+        return {
+          ok: true,
+          value: { ...boardValue(), displayName: undefined, imageUrl: undefined },
+        }
+      },
+      async readThreads() {
+        return { ok: true, value: boardValue() }
+      },
+      async readBoard() {
+        return this.readPullRequests()
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
+    }
+    const first = await loadPullRequests(reader)
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.displayName).toBe("")
+    expect(first.value.imageUrl).toBeUndefined()
+    expect(first.value.userId).toBe(me)
   })
 
   it("names a roster error, keeps the other tabs, and leaves Review code empty", async () => {
@@ -270,6 +313,7 @@ describe("loadBoard", () => {
           ok: true,
           value: {
             userId: me,
+            displayName: "Casey Nguyen",
             pullRequests: [pullRequest({ threads: [] }), teammatePr],
             failedProjects: [],
             teammateIds: [teammate],
@@ -328,6 +372,7 @@ describe("loadBoard", () => {
           ok: true,
           value: {
             userId: me,
+            displayName: "Casey Nguyen",
             pullRequests: [pullRequest({ threads: [] }), approvedTeammate, outsiderApprovedVotes, unapprovedMine],
             failedProjects: [],
             teammateIds: [teammate],
@@ -389,6 +434,7 @@ describe("loadBoard", () => {
           ok: true,
           value: {
             userId: me,
+            displayName: "Casey Nguyen",
             pullRequests: [pullRequest({ threads: [] }), teamPr, outsider],
             failedProjects: [],
             teammateIds: [teammate],
@@ -429,7 +475,7 @@ describe("loadBoard", () => {
     const reader: AdoReader = {
       async readPullRequests(scope) {
         seen.push(scope)
-        return { ok: true, value: { userId: "user-me", pullRequests: [], failedProjects: [], teammateIds: [] } }
+        return { ok: true, value: { userId: "user-me", displayName: "Casey Nguyen", pullRequests: [], failedProjects: [], teammateIds: [] } }
       },
       async readThreads(input) {
         return { ok: true, value: input }
@@ -486,6 +532,7 @@ describe("loadBoard", () => {
           ok: true,
           value: {
             userId: me,
+            displayName: "Casey Nguyen",
             failedProjects: [],
             pullRequests: [
               pullRequest({
@@ -544,6 +591,7 @@ describe("loadBoard", () => {
     }
     const result = await loadThreads(reader, {
       userId: me,
+      displayName: "Casey Nguyen",
       pullRequests: [],
       failedProjects: [],
     })
@@ -605,6 +653,7 @@ describe("loadBoard", () => {
           ok: true,
           value: {
             userId: me,
+            displayName: "Casey Nguyen",
             pullRequests: [younger, tagged, older, olderOpen, youngerOpen],
             failedProjects: [],
             teammateIds: [teammate],
@@ -616,6 +665,7 @@ describe("loadBoard", () => {
           ok: true,
           value: {
             userId: me,
+            displayName: "Casey Nguyen",
             failedProjects: [],
             teammateIds: [teammate],
             pullRequests: [
@@ -682,6 +732,8 @@ describe("loadBoard", () => {
     ])
     const second = await loadThreads(reader, {
       userId: first.value.userId,
+      displayName: first.value.displayName,
+      imageUrl: first.value.imageUrl,
       pullRequests: first.value.pullRequests,
       failedProjects: first.value.failedProjects,
     })

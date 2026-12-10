@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  avatarSrc,
   buildBoard,
   codeSelectionFailedMessage,
   emptyReplyMessage,
@@ -14,6 +15,7 @@ import {
 import {
   createAdoReader,
   graphApiVersion,
+  identityImageUrl,
   resetGraphUserCache,
   searchIdentities,
   type AdoReaderOptions,
@@ -165,6 +167,8 @@ describe("ADO reader", () => {
     expect(first.ok).toBe(true)
     if (!first.ok) return
     expect(seen.some((url) => url.includes("/threads"))).toBe(false)
+    expect(first.value.displayName).toBe("Casey")
+    expect(first.value.imageUrl).toBe(avatarSrc(identityImageUrl(me, "example")))
     expect(first.value.pullRequests).toEqual([
       expect.objectContaining({ id: 1842, project: "Beta", threads: [] }),
     ])
@@ -177,6 +181,97 @@ describe("ADO reader", () => {
     expect(threadUrls.every((url) => url.includes("/pullRequests/1842/threads"))).toBe(true)
     expect(seen.filter((url) => url.includes("/_apis/projects")).length).toBe(afterProjects)
     expect(second.value.pullRequests[0]?.threads[0]?.comments[0]?.text).toBe("Please keep returnUrl.")
+  })
+
+  it("returns an empty display name when authenticatedUser has no name", async () => {
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      fetch: routeFetch((url) => {
+        if (url.pathname.endsWith("/_apis/connectionData")) {
+          return jsonResponse({ authenticatedUser: { id: me } })
+        }
+        if (url.pathname.endsWith("/_apis/projects")) {
+          return jsonResponse({ value: [] })
+        }
+        return jsonResponse({ value: [] })
+      }),
+    })
+    const first = await reader.readPullRequests()
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.displayName).toBe("")
+    expect(first.value.imageUrl).toBe(avatarSrc(identityImageUrl(me, "example")))
+  })
+
+  it("uses providerDisplayName then customDisplayName when displayName is missing", async () => {
+    const provider = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      fetch: routeFetch((url) => {
+        if (url.pathname.endsWith("/_apis/connectionData")) {
+          return jsonResponse({ authenticatedUser: { id: me, providerDisplayName: "Casey From Provider" } })
+        }
+        if (url.pathname.endsWith("/_apis/projects")) {
+          return jsonResponse({ value: [] })
+        }
+        return jsonResponse({ value: [] })
+      }),
+    })
+    const fromProvider = await provider.readPullRequests()
+    expect(fromProvider.ok).toBe(true)
+    if (!fromProvider.ok) return
+    expect(fromProvider.value.displayName).toBe("Casey From Provider")
+
+    const custom = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      fetch: routeFetch((url) => {
+        if (url.pathname.endsWith("/_apis/connectionData")) {
+          return jsonResponse({ authenticatedUser: { id: me, customDisplayName: "Casey Custom" } })
+        }
+        if (url.pathname.endsWith("/_apis/projects")) {
+          return jsonResponse({ value: [] })
+        }
+        return jsonResponse({ value: [] })
+      }),
+    })
+    const fromCustom = await custom.readPullRequests()
+    expect(fromCustom.ok).toBe(true)
+    if (!fromCustom.ok) return
+    expect(fromCustom.value.displayName).toBe("Casey Custom")
+  })
+
+  it("proxies identityImage from connectionData once and never hits /api/me or Graph MemberAvatars for Me", async () => {
+    const seen: string[] = []
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      fetch: routeFetch((url) => {
+        if (url.pathname.endsWith("/_apis/connectionData")) {
+          return jsonResponse({
+            authenticatedUser: {
+              id: me,
+              displayName: "Casey",
+              imageUrl: "https://dev.azure.com/example/_apis/GraphProfile/MemberAvatars/casey",
+            },
+          })
+        }
+        if (url.pathname.endsWith("/_apis/projects")) {
+          return jsonResponse({ value: [] })
+        }
+        return jsonResponse({ value: [] })
+      }, seen),
+    })
+    const first = await reader.readPullRequests()
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(seen.filter((url) => url.includes("/_apis/connectionData")).length).toBe(1)
+    expect(seen.some((url) => url.includes("/api/me"))).toBe(false)
+    expect(seen.some((url) => url.includes("MemberAvatars"))).toBe(false)
+    expect(first.value.imageUrl).toBe(avatarSrc(identityImageUrl(me, "example")))
+    expect(first.value.imageUrl).toContain("identityImage")
+    expect(first.value.userId).toBe(me)
   })
 
   it("produces the CLAUDE_ADO_PAT message when the token is missing", async () => {
