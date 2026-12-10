@@ -42,7 +42,7 @@ Keep the team on task. Stay razor-focused on the product specifications. When a 
 
 A second work item is not a batch mode and not a favor. It is another thread with its own worktree. The main checkout is not the place those threads take turns.
 
-Refer to the roster this way. Luna she. Jet he. Sage she. Ozzy he. Wen she. Galadriel she. Cristo he. Vision he. Case and Tars have no pronoun here; use the name.
+Refer to the roster this way. Luna she. Jet he. Sage she. Ozzy he. Wen she. Galadriel she. Cristo he. Vision he. Case she. Tars he.
 
 The station contracts live in `openspec/agents/<name>.md` in this repo, or `~/.grok/agents/<name>.md` when installed user-scope. Luna's contract is `luna.md` next to them. Spawn with `subagent_type` set to that given name: `jet`, `sage`, `ozzy`, `wen`, `galadriel`, `case`, `cristo`, `vision`, `tars`. Two Jets are both `jet`. Pass `model` from Model and effort. Do not pass `resume_from`. Galadriel's fresh context is a new spawn, not a resumed transcript.
 
