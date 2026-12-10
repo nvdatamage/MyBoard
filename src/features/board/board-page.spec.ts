@@ -250,18 +250,27 @@ describe("board page", () => {
     vi.useRealTimers()
   })
 
+  it("keeps Ready to merge and Review code ids while renaming the visible tabs", () => {
+    expect(boardTabs.slice(0, 2)).toEqual([
+      { id: "approved", label: "Ready to merge" },
+      { id: "team", label: "Review code" },
+    ])
+  })
+
   it("shows the tab order from the board-shell spec", async () => {
     render(() => BoardPage(loaders(payload)))
     const tabs = await screen.findAllByRole("tab")
     expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
-      "Approved PRs",
-      "Open PRs",
+      "Ready to merge",
+      "Review code",
       "Comments on my PRs",
       "Replies to my reviews",
     ])
     expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull()
     expect(screen.queryByRole("tab", { name: "Needs my review" })).toBeNull()
     expect(screen.queryByRole("tab", { name: "Team PRs" })).toBeNull()
+    expect(screen.queryByRole("tab", { name: "Approved PRs" })).toBeNull()
+    expect(screen.queryByRole("tab", { name: "Open PRs" })).toBeNull()
     expect(screen.queryByRole("tab", { name: "Replies to my comments" })).toBeNull()
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true")
     await waitIdle()
@@ -289,39 +298,39 @@ describe("board page", () => {
     expect(gear.querySelector(".tab-count")).toBeNull()
     await waitIdle()
     expect(screen.getByRole("button", { name: "Refresh" }).getAttribute("aria-busy")).toBeNull()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
-    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect(screen.getByRole("tab", { name: "Review code" }).getAttribute("aria-selected")).toBe("true")
     fireEvent.click(gear)
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy()
-    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("tab", { name: "Review code" }).getAttribute("aria-selected")).toBe("true")
     fireEvent.click(screen.getByRole("button", { name: "Close" }))
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
-    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("tab", { name: "Review code" }).getAttribute("aria-selected")).toBe("true")
   })
 
-  it("closes Settings from a click on the dialog and keeps Open PRs selected", async () => {
+  it("closes Settings from a click on the dialog and keeps Review code selected", async () => {
     render(() => BoardPage(loaders(payload)))
     await waitIdle()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
     const dialog = screen.getByRole("dialog", { name: "Settings" })
-    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("tab", { name: "Review code" }).getAttribute("aria-selected")).toBe("true")
     fireEvent.click(dialog)
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
-    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("tab", { name: "Review code" }).getAttribute("aria-selected")).toBe("true")
   })
 
-  it("closes Settings on Escape and keeps Open PRs selected", async () => {
+  it("closes Settings on Escape and keeps Review code selected", async () => {
     render(() => BoardPage(loaders(payload)))
     await waitIdle()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
     const dialog = screen.getByRole("dialog", { name: "Settings" })
-    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("tab", { name: "Review code" }).getAttribute("aria-selected")).toBe("true")
     fireEvent.keyDown(dialog, { key: "Escape" })
     if (screen.queryByRole("dialog", { name: "Settings" })) dialog.close()
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
-    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("tab", { name: "Review code" }).getAttribute("aria-selected")).toBe("true")
   })
 
   it("adds tab-loading only while a tab status is loading", async () => {
@@ -336,12 +345,12 @@ describe("board page", () => {
     expect(screen.getByRole("tab", { name: "Comments on my PRs" }).classList.contains("tab-loading")).toBe(true)
     first.resolve(phaseOne(payload))
     await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-ready")).toBeTruthy(),
+      expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-ready")).toBeTruthy(),
     )
     expect(screen.getByRole("tab", { name: "Comments on my PRs" }).classList.contains("tab-loading")).toBe(true)
     expect(screen.getByRole("tab", { name: "Replies to my reviews" }).classList.contains("tab-loading")).toBe(true)
-    expect(screen.getByRole("tab", { name: "Approved PRs" }).classList.contains("tab-loading")).toBe(false)
-    expect(screen.getByRole("tab", { name: "Open PRs" }).classList.contains("tab-loading")).toBe(false)
+    expect(screen.getByRole("tab", { name: "Ready to merge" }).classList.contains("tab-loading")).toBe(false)
+    expect(screen.getByRole("tab", { name: "Review code" }).classList.contains("tab-loading")).toBe(false)
   })
 
   it("shows a loading mark on all four card tabs before the first load finishes", () => {
@@ -369,16 +378,16 @@ describe("board page", () => {
       }),
     )
     await waitIdle()
-    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
     const refreshing = screen.getByRole("button", { name: "Refreshing" })
     expect(refreshing.hasAttribute("disabled")).toBe(true)
     expect(refreshing.getAttribute("aria-busy")).toBe("true")
-    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-loading")).toBeTruthy()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
-    expect(screen.getByRole("tab", { name: "Open PRs" }).getAttribute("aria-selected")).toBe("true")
-    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-loading")).toBeTruthy()
-    expect(screen.getByRole("tab", { name: "Open PRs" }).querySelector(".tab-count-loading")).toBeNull()
+    expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-loading")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect(screen.getByRole("tab", { name: "Review code" }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-loading")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Review code" }).querySelector(".tab-count-loading")).toBeNull()
     for (const tab of boardTabs) {
       if (tab.id === "approved") continue
       expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-loading")).toBeNull()
@@ -400,13 +409,13 @@ describe("board page", () => {
       ),
     )
     await waitIdle()
-    expect(screen.getByRole("tab", { name: "Approved PRs" }).getAttribute("aria-selected")).toBe("true")
-    expect(tabNotch("Approved PRs")?.textContent).toBe("0")
-    expect(tabNotch("Open PRs")?.textContent).toBe("0")
+    expect(screen.getByRole("tab", { name: "Ready to merge" }).getAttribute("aria-selected")).toBe("true")
+    expect(tabNotch("Ready to merge")?.textContent).toBe("0")
+    expect(tabNotch("Review code")?.textContent).toBe("0")
     fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
     expect(tabNotch("Comments on my PRs")?.textContent).toBe("3")
     expect(screen.getByRole("tab", { name: "Comments on my PRs" }).getAttribute("aria-selected")).toBe("true")
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
     expect(panel?.textContent).toContain(emptyTabMessage)
   })
@@ -433,11 +442,11 @@ describe("board page", () => {
       }),
     )
     await waitIdle()
-    expect(tabNotch("Open PRs")?.textContent).toBe("0")
+    expect(tabNotch("Review code")?.textContent).toBe("0")
     expect(tabNotch("Comments on my PRs")?.textContent).toBe("0")
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
-    await waitFor(() => expect(tabNotch("Open PRs")?.textContent).toBe("2"), {
+    await waitFor(() => expect(tabNotch("Review code")?.textContent).toBe("2"), {
       timeout: tabReadyHoldMs + 1000,
     })
     expect(tabNotch("Comments on my PRs")?.textContent).toBe("0")
@@ -468,11 +477,11 @@ describe("board page", () => {
       }),
     )
     await waitFor(() => expect(screen.getByText("New approved")).toBeTruthy())
-    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-ready")).toBeTruthy()
-    expect(screen.getByRole("tab", { name: "Open PRs" }).querySelector(".tab-count-ready")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-ready")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Review code" }).querySelector(".tab-count-ready")).toBeTruthy()
     expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-loading")).toBeTruthy()
     expect(screen.getByRole("tab", { name: "Replies to my reviews" }).querySelector(".tab-count-loading")).toBeTruthy()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     expect(screen.getByText("Team change")).toBeTruthy()
     second.resolve(
       phaseTwo({
@@ -488,11 +497,11 @@ describe("board page", () => {
       expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-ready")).toBeTruthy(),
     )
     expect(screen.getByRole("tab", { name: "Replies to my reviews" }).querySelector(".tab-count-ready")).toBeTruthy()
-    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-ready")).toBeTruthy()
-    expect(screen.getByRole("tab", { name: "Open PRs" }).querySelector(".tab-count-ready")).toBeTruthy()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-ready")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Review code" }).querySelector(".tab-count-ready")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     expect(screen.getByText("Team change")).toBeTruthy()
-    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
     expect(screen.getByText("New approved")).toBeTruthy()
     fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
     expect(screen.getByText("New comment")).toBeTruthy()
@@ -522,7 +531,7 @@ describe("board page", () => {
     )
     await Promise.resolve()
     await Promise.resolve()
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-ready")).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-ready")).toBeTruthy())
     expect(document.querySelector(".banner")).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Fetch problems" }))
     expect(screen.getByText("Could not read project Alpha.")).toBeTruthy()
@@ -592,10 +601,10 @@ describe("board page", () => {
     expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
     expect(screen.getByText(approvedCard.title)).toBeTruthy()
-    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-loading")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-loading")).toBeTruthy()
     expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-loading")).toBeNull()
     await waitFor(() => expect(screen.getByText("New approved")).toBeTruthy())
-    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-ready")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-ready")).toBeTruthy()
     expect(threads).toBe(1)
     expect(scopes.at(-1)).toBe("team")
     expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
@@ -627,7 +636,7 @@ describe("board page", () => {
       }),
     )
     await waitIdle()
-    expect(tabNotch("Approved PRs")?.textContent).toBe("1")
+    expect(tabNotch("Ready to merge")?.textContent).toBe("1")
     expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
     fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
@@ -637,12 +646,12 @@ describe("board page", () => {
     expect(screen.getByText(commentCard.title)).toBeTruthy()
     expect(screen.queryByText("Should not appear")).toBeNull()
     expect(screen.queryByText(teamCard.title)).toBeNull()
-    expect(tabNotch("Approved PRs")?.textContent).toBe("1")
+    expect(tabNotch("Ready to merge")?.textContent).toBe("1")
     expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
-    expect(screen.getByRole("tab", { name: "Approved PRs" }).querySelector(".tab-count-loading")).toBeNull()
+    expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-loading")).toBeNull()
     expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-loading")).toBeNull()
     expect(screen.getByRole("button", { name: "Refresh" }).getAttribute("aria-busy")).toBeNull()
-    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
     expect(screen.getByText(approvedCard.title)).toBeTruthy()
   })
 
@@ -678,9 +687,9 @@ describe("board page", () => {
     }
 
     await refresh("Comments on my PRs", "created", true)
-    await refresh("Open PRs", "team", false)
+    await refresh("Review code", "team", false)
     await refresh("Replies to my reviews", "replies", true)
-    await refresh("Approved PRs", "team", false)
+    await refresh("Ready to merge", "team", false)
   })
 
   it("does not reload when switching tabs", async () => {
@@ -780,7 +789,7 @@ describe("board page", () => {
     expect(screen.queryByText("New approved")).toBeNull()
     expect(screen.getByText(commentCard.title)).toBeTruthy()
     expect(screen.getByRole("button", { name: "Refresh" }).getAttribute("aria-busy")).toBeNull()
-    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
     expect(screen.getByText(approvedCard.title)).toBeTruthy()
     expect(screen.queryByText("New approved")).toBeNull()
   })
@@ -840,10 +849,10 @@ describe("board page", () => {
     expect(document.querySelector(".banner")).toBeNull()
   })
 
-  it("shows an Open PRs draft with the creator and opens the pull request from the card", async () => {
+  it("shows a Review code draft with the creator and opens the pull request from the card", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null)
     render(() => BoardPage(loaders({ ...payload, team: [teamCard] })))
-    fireEvent.click(await screen.findByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(await screen.findByRole("tab", { name: "Review code" }))
     expect(screen.getByText("Team change")).toBeTruthy()
     expect(screen.getByText("Draft")).toBeTruthy()
     expect(screen.getByText("Pat Lee")).toBeTruthy()
@@ -856,7 +865,7 @@ describe("board page", () => {
     open.mockRestore()
   })
 
-  it("marks Open PRs ready before comment threads return", async () => {
+  it("marks Review code ready before comment threads return", async () => {
     const first = deferred<Result<PullRequestPhasePayload>>()
     const second = deferred<Result<ThreadPhasePayload>>()
     render(() =>
@@ -867,15 +876,15 @@ describe("board page", () => {
     )
     first.resolve(phaseOne({ ...payload, team: [teamCard] }))
     await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "Open PRs" }).querySelector(".tab-count-ready")).toBeTruthy(),
+      expect(screen.getByRole("tab", { name: "Review code" }).querySelector(".tab-count-ready")).toBeTruthy(),
     )
     expect(screen.getByRole("tab", { name: "Comments on my PRs" }).querySelector(".tab-count-loading")).toBeTruthy()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     expect(screen.getByText("Team change")).toBeTruthy()
     expect(screen.getByText("Pat Lee")).toBeTruthy()
   })
 
-  it("starts with Group by pull request unchecked on Comments and omits it on Approved PRs", async () => {
+  it("starts with Group by pull request unchecked on Comments and omits it on Ready to merge", async () => {
     render(() => BoardPage(loaders(payload)))
     await waitIdle()
     expect(screen.queryByRole("checkbox", { name: "Group by pull request" })).toBeNull()
@@ -884,7 +893,7 @@ describe("board page", () => {
     expect(checkbox.checked).toBe(false)
     expect(screen.queryByRole("heading", { name: `PR ${commentCard.pullRequestId} ${commentCard.title}` })).toBeNull()
     expect(screen.getByText(commentCard.title)).toBeTruthy()
-    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
     expect(screen.queryByRole("checkbox", { name: "Group by pull request" })).toBeNull()
   })
 
@@ -1002,7 +1011,7 @@ describe("board page", () => {
     expect(screen.queryByRole("heading", { name: /^PR / })).toBeNull()
   })
 
-  it("starts Group by author unchecked on both comment tabs and does not share it with Open PRs", async () => {
+  it("starts Group by author unchecked on both comment tabs and does not share it with Review code", async () => {
     const patReply = commentWith("r-pat", "pat", "Pat Lee", {
       pullRequestId: 20,
       threadId: 8,
@@ -1030,13 +1039,13 @@ describe("board page", () => {
     ).toEqual(["Include all active comments", "Group by author", "Group by pull request"])
     fireEvent.click(commentsAuthor)
     expect(screen.getByRole("heading", { name: "Riley Chen" })).toBeTruthy()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     expect(screen.queryByRole("checkbox", { name: "Group by pull request" })).toBeNull()
     const openAuthor = screen.getByRole("checkbox", { name: "Group by author" }) as HTMLInputElement
     expect(openAuthor.checked).toBe(false)
     expect(screen.queryByRole("heading", { name: "Riley Chen" })).toBeNull()
     expect(screen.queryByRole("heading", { name: "Pat Lee" })).toBeNull()
-    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
     const approvedAuthor = screen.getByRole("checkbox", { name: "Group by author" }) as HTMLInputElement
     expect(approvedAuthor.checked).toBe(false)
     expect(screen.queryByRole("heading", { name: "Casey Nguyen" })).toBeNull()
@@ -1211,7 +1220,7 @@ describe("board page", () => {
     expect(document.querySelectorAll('[role="tabpanel"]:not([hidden]) h2.pr-section-heading')).toHaveLength(2)
   })
 
-  it("starts Only mine unchecked on Approved PRs and keeps it on an empty tab", async () => {
+  it("starts Only mine unchecked on Ready to merge and keeps it on an empty tab", async () => {
     render(() => BoardPage(loaders({ ...payload, approved: [] })))
     await waitIdle()
     const checkbox = screen.getByRole("checkbox", { name: "Only mine" }) as HTMLInputElement
@@ -1230,7 +1239,88 @@ describe("board page", () => {
     expect(screen.getByText(approvedCard.title)).toBeTruthy()
   })
 
-  it("groups Approved PRs by author with the newer creator first", async () => {
+  it("does not render a Ready to merge card under Review code", async () => {
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          approved: [approvedCard],
+          team: [],
+        }),
+      ),
+    )
+    await waitIdle()
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.textContent).not.toContain(approvedCard.title)
+    expect(panel?.querySelector("article.card")).toBeNull()
+  })
+
+  it("does not put a creator on Ready to merge cards", async () => {
+    render(() => BoardPage(loaders({ ...payload, approved: [approvedCard, teammateApprovedCard] })))
+    await waitIdle()
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.querySelector("article.card .avatar")).toBeNull()
+    expect(panel?.querySelector("article.card .name")).toBeNull()
+    expect(screen.queryByText("Casey Nguyen")).toBeNull()
+    expect(screen.queryByText("Pat Lee")).toBeNull()
+  })
+
+  it("does not grow Review code when Only mine hides a teammate on Ready to merge", async () => {
+    render(() =>
+      BoardPage(loaders({ ...payload, approved: [approvedCard, teammateApprovedCard], team: [] })),
+    )
+    await waitIdle()
+    expect(tabNotch("Ready to merge")?.textContent).toBe("2")
+    expect(tabNotch("Review code")?.textContent).toBe("0")
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    expect(tabNotch("Ready to merge")?.textContent).toBe("1")
+    expect(tabNotch("Review code")?.textContent).toBe("0")
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.textContent).not.toContain(teammateApprovedCard.title)
+    expect(panel?.textContent).not.toContain(approvedCard.title)
+    expect(panel?.textContent).toContain(emptyTabMessage)
+    expect(panel?.querySelector("article.card")).toBeNull()
+    expect(tabNotch("Review code")?.textContent).toBe("0")
+  })
+
+  it("keeps a tagged outside creator on Review code and off Ready to merge", async () => {
+    render(() =>
+      BoardPage({
+        loadPullRequests: async (_scope, includeTagged) =>
+          phaseOne({
+            ...payload,
+            approved: [approvedCard],
+            team: [],
+            tagged: includeTagged ? [taggedCard] : [],
+          }),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+    expect(screen.queryByText(taggedCard.title)).toBeNull()
+    expect(tabNotch("Ready to merge")?.textContent).toBe("1")
+    expect(tabNotch("Review code")?.textContent).toBe("0")
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
+    await waitFor(() => expect(screen.getByText(taggedCard.title)).toBeTruthy())
+    await waitFor(() => expect(tabNotch("Review code")?.textContent).toBe("1"), {
+      timeout: tabReadyHoldMs + 1000,
+    })
+    expect(tabNotch("Ready to merge")?.textContent).toBe("1")
+    const reviewPanel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(reviewPanel?.textContent).toContain(taggedCard.title)
+    expect(reviewPanel?.textContent).not.toContain(approvedCard.title)
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
+    const approvedPanel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(approvedPanel?.textContent).not.toContain(taggedCard.title)
+    expect(approvedPanel?.textContent).toContain(approvedCard.title)
+  })
+
+  it("groups Ready to merge by author with the newer creator first", async () => {
     const older = {
       ...teammateApprovedCard,
       key: "older",
@@ -1254,7 +1344,7 @@ describe("board page", () => {
     )
   })
 
-  it("groups Open PRs by author into two creator sections and uses ? for a blank name", async () => {
+  it("groups Review code by author into two creator sections and uses ? for a blank name", async () => {
     const unnamed = {
       ...teamCard,
       key: "unnamed-open",
@@ -1265,7 +1355,7 @@ describe("board page", () => {
     }
     render(() => BoardPage(loaders({ ...payload, team: [unnamed, teamCard] })))
     await waitIdle()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     expect(screen.queryByRole("heading", { name: "Pat Lee" })).toBeNull()
     fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
     const headings = [...document.querySelectorAll(".pr-section-heading")].map((node) => node.textContent?.trim())
@@ -1279,17 +1369,18 @@ describe("board page", () => {
     expect(pat?.textContent).toContain(teamCard.title)
   })
 
-  it("keeps Only mine on Open PRs independent of Approved PRs", async () => {
+  it("keeps Only mine on Review code independent of Ready to merge", async () => {
     render(() => BoardPage(loaders({ ...payload, approved: [approvedCard, teammateApprovedCard], team: [teamCard] })))
     await waitIdle()
     fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
     expect(screen.queryByText(teammateApprovedCard.title)).toBeNull()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
+    expect(screen.queryByText(teammateApprovedCard.title)).toBeNull()
     expect((screen.getByRole("checkbox", { name: "Only mine" }) as HTMLInputElement).checked).toBe(false)
     expect(screen.getByText(teamCard.title)).toBeTruthy()
     fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
     expect(screen.queryByText(teamCard.title)).toBeNull()
-    fireEvent.click(screen.getByRole("tab", { name: "Approved PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
     expect((screen.getByRole("checkbox", { name: "Only mine" }) as HTMLInputElement).checked).toBe(true)
   })
 
@@ -1308,7 +1399,7 @@ describe("board page", () => {
       }),
     )
     await waitIdle()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
     await waitFor(() => expect(screen.getByText("Older tagged")).toBeTruthy())
     const titles = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) article.card h2.title')].map((node) =>
@@ -1338,7 +1429,7 @@ describe("board page", () => {
       }),
     )
     await waitIdle()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     expect((screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }) as HTMLInputElement).checked).toBe(
       false,
     )
@@ -1442,7 +1533,7 @@ describe("board page", () => {
     await waitIdle()
     expect((screen.getByRole("checkbox", { name: "Include all active comments" }) as HTMLInputElement).checked).toBe(true)
     expect(screen.getByText("Answered thread")).toBeTruthy()
-    for (const tab of ["Replies to my reviews", "Approved PRs", "Open PRs"]) {
+    for (const tab of ["Replies to my reviews", "Ready to merge", "Review code"]) {
       fireEvent.click(screen.getByRole("tab", { name: tab }))
       expect(screen.queryByRole("checkbox", { name: "Include all active comments" })).toBeNull()
     }
@@ -2074,7 +2165,7 @@ describe("age order on the board page", () => {
     expect(panelTitles()).toEqual(["Mine older", "Mine younger"])
   })
 
-  it("does not sort Approved PRs on the page", async () => {
+  it("does not sort Ready to merge on the page", async () => {
     const younger = { ...approvedCard, key: "young-approved", pullRequestId: 4, title: "Younger approved", createdAt: "2026-08-01T12:00:00Z" }
     const older = {
       ...teammateApprovedCard,
@@ -2090,7 +2181,7 @@ describe("age order on the board page", () => {
     expect(panelTitles()).toEqual(["Younger approved"])
   })
 
-  it("sorts Open PRs by authored date and walks author sections in that order", async () => {
+  it("sorts Review code by authored date and walks author sections in that order", async () => {
     const riley = {
       ...teamCard,
       key: "riley-open",
@@ -2117,14 +2208,14 @@ describe("age order on the board page", () => {
     }
     render(() => BoardPage(loaders({ ...payload, team: [riley, patYounger, patOlder] })))
     await waitIdle()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     expect(panelTitles()).toEqual(["Pat older", "Riley middle", "Pat younger"])
     fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
     expect(panelSectionHeadings()).toEqual(["Pat Lee", "Riley Chen"])
     expect(sectionCardTitles("Pat Lee")).toEqual(["Pat older", "Pat younger"])
   })
 
-  it("keeps Only mine on Open PRs in authored-date order", async () => {
+  it("keeps Only mine on Review code in authored-date order", async () => {
     const mineYounger = {
       ...mineOpenCard,
       key: "mine-young-open",
@@ -2142,7 +2233,7 @@ describe("age order on the board page", () => {
     }
     render(() => BoardPage(loaders({ ...payload, team: [mineYounger, teammate, mineOlder] })))
     await waitIdle()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     expect(panelTitles()).toEqual(["Mine older", "Teammate middle", "Mine younger"])
     fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
     expect(panelTitles()).toEqual(["Mine older", "Mine younger"])
@@ -2169,13 +2260,13 @@ describe("age order on the board page", () => {
       }),
     )
     await waitIdle()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
     await waitFor(() => expect(screen.getByText("Younger tagged")).toBeTruthy())
     expect(panelTitles()).toEqual(["Older team", "Younger tagged"])
   })
 
-  it("breaks equal Open PRs authored dates by lower pull request id across team and tagged cards", async () => {
+  it("breaks equal Review code authored dates by lower pull request id across team and tagged cards", async () => {
     const sameDay = "2026-07-01T12:00:00Z"
     const teamTie = { ...teamCard, pullRequestId: 30, title: "Team tie", createdAt: sameDay, key: "team-tie" }
     const taggedTie = { ...taggedCard, pullRequestId: 10, title: "Tagged tie", createdAt: sameDay, key: "tagged-tie" }
@@ -2191,7 +2282,7 @@ describe("age order on the board page", () => {
       }),
     )
     await waitIdle()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
     await waitFor(() => expect(screen.getByText("Tagged tie")).toBeTruthy())
     expect(panelTitles()).toEqual(["Tagged tie", "Team tie"])
@@ -2315,7 +2406,7 @@ describe("age order on the board page", () => {
     await waitIdle()
     expect(document.body.textContent?.includes("2026-04-04T04:04:04Z")).toBe(false)
     expect(document.querySelector("time")).toBeNull()
-    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Review code" }))
     expect(screen.getByText("Dated open")).toBeTruthy()
     expect(document.body.textContent?.includes("2026-05-05T05:05:05Z")).toBe(false)
     expect(document.querySelector("time")).toBeNull()

@@ -22,8 +22,8 @@ import {
 export const tabReadyHoldMs = 700
 
 export const boardTabs = [
-  { id: "approved", label: "Approved PRs" },
-  { id: "team", label: "Open PRs" },
+  { id: "approved", label: "Ready to merge" },
+  { id: "team", label: "Review code" },
   { id: "comments", label: "Comments on my PRs" },
   { id: "replies", label: "Replies to my reviews" },
 ] as const

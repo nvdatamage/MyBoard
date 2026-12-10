@@ -631,6 +631,7 @@ export function teamPullRequests(
   const cards: PullRequestCard[] = []
   for (const pr of pullRequests) {
     if (!isOpen(pr) || !creators.has(pr.creatorId)) continue
+    if (isApproved(pr)) continue
     cards.push(openCard(pr, userId))
   }
   return orderPullRequestsByAge(cards)

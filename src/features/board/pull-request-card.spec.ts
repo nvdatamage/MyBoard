@@ -155,7 +155,7 @@ describe("pull request card", () => {
     open.mockRestore()
   })
 
-  it("does not open an Approved PRs card from a description link", () => {
+  it("does not open an Ready to merge card from a description link", () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null)
     render(() =>
       PullRequestCard({
@@ -221,6 +221,24 @@ describe("pull request card", () => {
     open.mockRestore()
   })
 
+  it("keeps a teammate Ready to merge card without a creator name or icon", () => {
+    render(() =>
+      PullRequestCard({
+        tab: "approved",
+        card: {
+          ...card,
+          isDraft: false,
+          creatorId: "user-pat",
+          creatorName: "Pat Lee",
+          author: undefined,
+        },
+      }),
+    )
+    expect(screen.queryByText("Pat Lee")).toBeNull()
+    expect(document.querySelector("article.card .avatar")).toBeNull()
+    expect(document.querySelector("article.card .who-footer .name")).toBeNull()
+  })
+
   it("keeps the approved creator off the card and in the paste", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     stubClipboard(writeText)
@@ -240,7 +258,7 @@ describe("pull request card", () => {
     expect(document.querySelector("article.card")?.textContent).not.toContain("Casey")
   })
 
-  it("shows the conflict mark on the author row for Open PRs", () => {
+  it("shows the conflict mark on the author row for Review code", () => {
     render(() =>
       PullRequestCard({
         tab: "team",
@@ -265,7 +283,7 @@ describe("pull request card", () => {
     expect(screen.getByText("Draft")).toBeTruthy()
   })
 
-  it("shows the conflict mark on Approved PRs without a creator", () => {
+  it("shows the conflict mark on Ready to merge without a creator", () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null)
     render(() =>
       PullRequestCard({
@@ -327,7 +345,7 @@ describe("pull request card", () => {
     open.mockRestore()
   })
 
-  it("opens the Open PRs card when activated outside the conflict mark", () => {
+  it("opens the Review code card when activated outside the conflict mark", () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null)
     render(() =>
       PullRequestCard({

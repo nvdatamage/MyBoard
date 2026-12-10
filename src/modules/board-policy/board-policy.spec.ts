@@ -11,6 +11,7 @@ import {
   dropResolved,
   filterOnlyMine,
   formatCentralTime,
+  isApproved,
   openPullRequests,
   orderPullRequestsByAge,
   snippet,
@@ -608,13 +609,31 @@ describe("approved pull requests", () => {
     expect(cards.map((card) => card.createdAt)).toEqual(["2026-07-01T12:00:00Z", "2026-07-02T12:00:00Z"])
   })
 
-  it("does not put a creator on an Approved PRs card", () => {
+  it("does not put a creator on a Ready to merge card", () => {
     const cards = approvedPullRequests(
       [pr({ creatorName: "Casey Nguyen", creatorImageUrl: "https://example.test/casey.png", reviewers: requiredApproved })],
       me,
     )
     expect(cards[0]?.author).toBeUndefined()
     expect(cards[0]?.creatorName).toBe("Casey Nguyen")
+  })
+
+  it("does not put a creator on a teammate Ready to merge card", () => {
+    const teammate = "user-teammate"
+    const cards = approvedPullRequests(
+      [
+        pr({
+          creatorId: teammate,
+          creatorName: "Pat Lee",
+          creatorImageUrl: "https://example.test/pat.png",
+          reviewers: requiredApproved,
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards[0]?.author).toBeUndefined()
+    expect(cards[0]?.creatorName).toBe("Pat Lee")
   })
 
   it("sets hasMergeConflicts from the pull request", () => {
@@ -731,11 +750,188 @@ describe("team pull requests", () => {
     )
     expect(cards.map((card) => card.pullRequestId)).toEqual([10, 20, 30])
   })
+
+  const requiredApproved = [reviewer({ id: "rev-1", vote: 10, isRequired: true })]
+
+  it("keeps an approved teammate on the approved list and off the team list", () => {
+    const source = [pr({ creatorId: teammate, reviewers: requiredApproved })]
+    expect(approvedPullRequests(source, me, [teammate])).toHaveLength(1)
+    expect(teamPullRequests(source, me, [teammate])).toHaveLength(0)
+  })
+
+  it("keeps the current user's approved pull request on the approved list and off the team list", () => {
+    const source = [pr({ reviewers: requiredApproved })]
+    expect(approvedPullRequests(source, me, [teammate])).toHaveLength(1)
+    expect(teamPullRequests(source, me, [teammate])).toHaveLength(0)
+  })
+
+  it("keeps an approved draft on the approved list and off the team list", () => {
+    const source = [pr({ creatorId: teammate, isDraft: true, reviewers: requiredApproved })]
+    expect(approvedPullRequests(source, me, [teammate])).toHaveLength(1)
+    expect(teamPullRequests(source, me, [teammate])).toHaveLength(0)
+  })
+
+  it("keeps an unapproved teammate on the team list", () => {
+    const source = [pr({ creatorId: teammate, reviewers: [reviewer({ id: "rev-1", vote: 0 })] })]
+    expect(approvedPullRequests(source, me, [teammate])).toHaveLength(0)
+    expect(teamPullRequests(source, me, [teammate])).toHaveLength(1)
+  })
+
+  it("does not move an approved teammate onto Review code when Only mine hides it on Ready to merge", () => {
+    const source = [pr({ creatorId: teammate, reviewers: requiredApproved })]
+    const approved = approvedPullRequests(source, me, [teammate])
+    expect(filterOnlyMine(approved)).toHaveLength(0)
+    expect(teamPullRequests(source, me, [teammate])).toHaveLength(0)
+  })
+
+  it("keeps the current user's approved draft on Ready to merge and off Review code", () => {
+    const source = [pr({ isDraft: true, reviewers: requiredApproved })]
+    expect(approvedPullRequests(source, me, [teammate])).toHaveLength(1)
+    expect(teamPullRequests(source, me, [teammate])).toHaveLength(0)
+  })
+
+  it("skips team cards with the same isApproved predicate Ready to merge uses", () => {
+    const approvedPr = pr({ id: 11, reviewers: requiredApproved })
+    const openPr = pr({ id: 12, creatorId: teammate, reviewers: [] })
+    expect(isApproved(approvedPr)).toBe(true)
+    expect(isApproved(openPr)).toBe(false)
+    const source = [approvedPr, openPr]
+    expect(approvedPullRequests(source, me, [teammate]).map((card) => card.pullRequestId)).toEqual([11])
+    expect(teamPullRequests(source, me, [teammate]).map((card) => card.pullRequestId)).toEqual([12])
+  })
+
+  it("keeps empty reviewers on Review code", () => {
+    const source = [pr({ creatorId: teammate })]
+    expect(isApproved(source[0]!)).toBe(false)
+    expect(approvedPullRequests(source, me, [teammate])).toHaveLength(0)
+    expect(teamPullRequests(source, me, [teammate])).toHaveLength(1)
+  })
+
+  it("keeps blocking and incomplete votes on Review code", () => {
+    const waiting = pr({
+      id: 1,
+      creatorId: teammate,
+      reviewers: [reviewer({ id: "rev-1", vote: 10, isRequired: true }), reviewer({ id: "rev-2", vote: -5 })],
+    })
+    const rejected = pr({
+      id: 2,
+      creatorId: teammate,
+      reviewers: [reviewer({ id: "rev-1", vote: 10, isRequired: true }), reviewer({ id: "rev-2", vote: -10 })],
+    })
+    const suggested = pr({
+      id: 3,
+      creatorId: teammate,
+      reviewers: [
+        reviewer({ id: "rev-1", vote: 10, isRequired: true }),
+        reviewer({ id: "rev-2", vote: 5, isRequired: true }),
+      ],
+    })
+    const unvoted = pr({
+      id: 4,
+      creatorId: teammate,
+      reviewers: [
+        reviewer({ id: "rev-1", vote: 10, isRequired: true }),
+        reviewer({ id: "rev-2", vote: 0, isRequired: true }),
+      ],
+    })
+    const declined = pr({
+      id: 5,
+      creatorId: teammate,
+      reviewers: [reviewer({ id: "rev-1", vote: 10, isRequired: true, hasDeclined: true })],
+    })
+    const noTen = pr({ id: 6, creatorId: teammate, reviewers: [reviewer({ id: "rev-1", vote: 5 })] })
+    const source = [waiting, rejected, suggested, unvoted, declined, noTen]
+    expect(approvedPullRequests(source, me, [teammate])).toHaveLength(0)
+    expect(teamPullRequests(source, me, [teammate]).map((card) => card.pullRequestId)).toEqual([1, 2, 3, 4, 5, 6])
+  })
+
+  it("splits a mixed source so Ready to merge and Review code never share a pull request", () => {
+    const source = [
+      pr({ id: 1, reviewers: requiredApproved }),
+      pr({ id: 2, creatorId: teammate, reviewers: requiredApproved }),
+      pr({ id: 3, creatorId: teammate, reviewers: [reviewer({ id: "rev-1", vote: 0 })] }),
+      pr({ id: 4, reviewers: [reviewer({ id: "rev-1", vote: 0 })] }),
+      pr({
+        id: 5,
+        creatorId: outsider,
+        reviewers: [reviewer({ id: me, vote: 10, isRequired: true })],
+      }),
+      pr({ id: 6, status: "completed", reviewers: requiredApproved }),
+      pr({ id: 7, creatorId: teammate, status: "abandoned", reviewers: [reviewer({ id: "rev-1", vote: 0 })] }),
+    ]
+    const tabs = buildBoard(source, me, [teammate])
+    expect(tabs.approved.map((card) => card.pullRequestId)).toEqual([1, 2])
+    expect(tabs.team.map((card) => card.pullRequestId)).toEqual([3, 4])
+    const approvedIds = new Set(tabs.approved.map((card) => card.pullRequestId))
+    expect(tabs.team.some((card) => approvedIds.has(card.pullRequestId))).toBe(false)
+    expect(taggedPullRequests(source, me, [teammate]).map((card) => card.pullRequestId)).toEqual([5])
+  })
+
+  it("keeps oldest-first on Review code after skipping approved cards", () => {
+    const source = [
+      pr({
+        id: 3,
+        creatorId: teammate,
+        createdAt: "2026-07-03T12:00:00Z",
+        reviewers: [reviewer({ id: "rev-1", vote: 0 })],
+      }),
+      pr({ id: 2, creatorId: teammate, createdAt: "2026-07-02T12:00:00Z", reviewers: requiredApproved }),
+      pr({ id: 1, createdAt: "2026-07-01T12:00:00Z", reviewers: [reviewer({ id: "rev-1", vote: 0 })] }),
+    ]
+    expect(approvedPullRequests(source, me, [teammate]).map((card) => card.pullRequestId)).toEqual([2])
+    expect(teamPullRequests(source, me, [teammate]).map((card) => card.pullRequestId)).toEqual([1, 3])
+  })
 })
 
 describe("tagged open pull requests", () => {
   const teammate = "user-teammate"
   const outsider = "user-outside"
+
+  it("keeps an outside creator who would pass isApproved on the tagged list and off the approved list", () => {
+    const source = [
+      pr({
+        creatorId: outsider,
+        reviewers: [reviewer({ id: me, vote: 10, isRequired: true })],
+      }),
+    ]
+    expect(isApproved(source[0]!)).toBe(true)
+    expect(approvedPullRequests(source, me, [teammate])).toHaveLength(0)
+    expect(teamPullRequests(source, me, [teammate])).toHaveLength(0)
+    expect(taggedPullRequests(source, me, [teammate])).toHaveLength(1)
+  })
+
+  it("does not skip tagged cards in openCards when votes would pass isApproved", () => {
+    const source = [
+      pr({ id: 8, creatorId: teammate, reviewers: [reviewer({ id: "rev-1", vote: 10, isRequired: true })] }),
+      pr({
+        id: 9,
+        creatorId: outsider,
+        createdAt: "2026-07-02T12:00:00Z",
+        reviewers: [reviewer({ id: me, vote: 10, isRequired: true })],
+      }),
+    ]
+    expect(approvedPullRequests(source, me, [teammate]).map((card) => card.pullRequestId)).toEqual([8])
+    expect(teamPullRequests(source, me, [teammate])).toHaveLength(0)
+    expect(taggedPullRequests(source, me, [teammate]).map((card) => card.pullRequestId)).toEqual([9])
+    expect(openPullRequests(source, me, [teammate], { includeTagged: true }).map((card) => card.pullRequestId)).toEqual([
+      9,
+    ])
+  })
+
+  it("keeps a tagged vote-passing outsider off Review code while Only mine is on", () => {
+    const source = [
+      pr({ id: 1, reviewers: [] }),
+      pr({
+        id: 9,
+        creatorId: outsider,
+        reviewers: [reviewer({ id: me, vote: 10, isRequired: true })],
+      }),
+    ]
+    expect(approvedPullRequests(source, me, [teammate])).toHaveLength(0)
+    expect(
+      openPullRequests(source, me, [teammate], { includeTagged: true, onlyMine: true }).map((card) => card.pullRequestId),
+    ).toEqual([1])
+  })
 
   it("includes an outside author's pull request when the user is a direct reviewer", () => {
     const cards = openPullRequests(
@@ -1283,7 +1479,7 @@ describe("paste fields", () => {
 })
 
 describe("agent metadata", () => {
-  it("copies an Open PRs card from someone else", () => {
+  it("copies a Review code card from someone else", () => {
     const cards = teamPullRequests(
       [
         pr({
@@ -1445,7 +1641,7 @@ describe("agent metadata", () => {
     expect(agentMetadata(cards[0]!, "team")).toContain("Mode: review-others")
   })
 
-  it("uses own-pr for an Open PRs card the current user created", () => {
+  it("uses own-pr for a Review code card the current user created", () => {
     const cards = teamPullRequests([pr({ creatorId: me, creatorName: "Casey Nguyen" })], me, [])
     expect(agentMetadata(cards[0]!, "team")).toContain("Mode: own-pr")
   })

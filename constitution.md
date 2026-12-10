@@ -4,7 +4,7 @@ This document is the source of truth for stack, architecture, and coding rules.
 
 ## 1. Product
 
-A local personal Azure DevOps board. One page, Approved PRs, Open PRs, Comments on my PRs, Replies to my reviews. Settings stay a header control. The refresh icon reloads the active tab. Opening the page reloads every tab. The process environment holds the token. The browser never sees it. The server reads Azure DevOps and may write the roster file plus one text reply on an existing pull-request thread or mark that thread Resolved (`fixed`).
+A local personal Azure DevOps board. One page, Ready to merge, Review code, Comments on my PRs, Replies to my reviews. Settings stay a header control. The refresh icon reloads the active tab. Opening the page reloads every tab. The process environment holds the token. The browser never sees it. The server reads Azure DevOps and may write the roster file plus one text reply on an existing pull-request thread or mark that thread Resolved (`fixed`).
 
 ## 2. Tech Stack
 

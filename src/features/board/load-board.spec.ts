@@ -51,6 +51,15 @@ function boardValue(): BoardRead {
     pullRequests: [
       pullRequest({ threads: [] }),
       pullRequest({
+        id: 1910,
+        creatorId: teammate,
+        creatorName: "Pat Lee",
+        creatorImageUrl: "https://example.test/pat.png",
+        title: "Team change",
+        reviewers: [],
+        threads: [],
+      }),
+      pullRequest({
         id: 1915,
         creatorId: "someone",
         creatorName: "Riley Chen",
@@ -68,7 +77,7 @@ function boardValue(): BoardRead {
       }),
     ],
     failedProjects: [],
-    teammateIds: [],
+    teammateIds: [teammate],
   }
 }
 
@@ -205,7 +214,7 @@ describe("loadBoard", () => {
     expect(result.value.approved[0]?.author).toBeUndefined()
   })
 
-  it("names a roster error, keeps the other tabs, and leaves Open PRs empty", async () => {
+  it("names a roster error, keeps the other tabs, and leaves Review code empty", async () => {
     const reader: AdoReader = {
       async readPullRequests() {
         return {
@@ -245,7 +254,7 @@ describe("loadBoard", () => {
     expect(result.value.errors).toEqual([rosterReadFailureMessage])
   })
 
-  it("refreshes Approved from the current user and teammates without threads", async () => {
+  it("refreshes Ready to merge from the current user and teammates without threads", async () => {
     let threads = 0
     const teammatePr = pullRequest({
       id: 1911,
@@ -293,7 +302,71 @@ describe("loadBoard", () => {
     expect("replies" in first.value).toBe(false)
   })
 
-  it("refreshes Open PRs from the creator set and adds tagged reviewers only when asked", async () => {
+  it("keeps Ready to merge membership off Review code and a vote-passing outsider on tagged", async () => {
+    const approvedTeammate = pullRequest({
+      id: 1911,
+      creatorId: teammate,
+      creatorName: "Pat Lee",
+      threads: [],
+      reviewers: requiredApproved,
+    })
+    const outsiderApprovedVotes = pullRequest({
+      id: 3002,
+      creatorId: "user-outside",
+      creatorName: "Riley Chen",
+      threads: [],
+      reviewers: [{ id: me, vote: 10, isRequired: true, hasDeclined: false }],
+    })
+    const unapprovedMine = pullRequest({
+      id: 12,
+      threads: [],
+      reviewers: [{ id: "rev-1", vote: 0, isRequired: false, hasDeclined: false }],
+    })
+    const reader: AdoReader = {
+      async readPullRequests() {
+        return {
+          ok: true,
+          value: {
+            userId: me,
+            pullRequests: [pullRequest({ threads: [] }), approvedTeammate, outsiderApprovedVotes, unapprovedMine],
+            failedProjects: [],
+            teammateIds: [teammate],
+          },
+        }
+      },
+      async readThreads() {
+        return { ok: false, message: "threads should not run" }
+      },
+      async readBoard() {
+        return { ok: false, message: "unused" }
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
+    }
+    const without = await loadPullRequests(reader, "team", false)
+    expect(without.ok).toBe(true)
+    if (!without.ok) return
+    expect(without.value.approved.map((card) => card.pullRequestId).sort()).toEqual([1842, 1911])
+    expect(without.value.team.map((card) => card.pullRequestId)).toEqual([12])
+    expect(without.value.tagged).toEqual([])
+    const withTags = await loadPullRequests(reader, "full", true)
+    expect(withTags.ok).toBe(true)
+    if (!withTags.ok) return
+    expect(withTags.value.approved.map((card) => card.pullRequestId).sort()).toEqual([1842, 1911])
+    expect(withTags.value.team.map((card) => card.pullRequestId)).toEqual([12])
+    expect(withTags.value.tagged.map((card) => card.pullRequestId)).toEqual([3002])
+    expect(withTags.value.approved.some((card) => card.pullRequestId === 3002)).toBe(false)
+    expect(withTags.value.team.some((card) => card.pullRequestId === 1911)).toBe(false)
+  })
+
+  it("refreshes Review code from the creator set and adds tagged reviewers only when asked", async () => {
     const outsider = pullRequest({
       id: 3001,
       creatorId: "user-outside",
@@ -341,12 +414,12 @@ describe("loadBoard", () => {
     const without = await loadPullRequests(reader, "team", false)
     expect(without.ok).toBe(true)
     if (!without.ok) return
-    expect(without.value.team.map((card) => card.pullRequestId).sort()).toEqual([1842, 1910])
+    expect(without.value.team.map((card) => card.pullRequestId).sort()).toEqual([1910])
     expect(without.value.tagged).toEqual([])
     const withTags = await loadPullRequests(reader, "full", true)
     expect(withTags.ok).toBe(true)
     if (!withTags.ok) return
-    expect(withTags.value.team.map((card) => card.pullRequestId).sort()).toEqual([1842, 1910])
+    expect(withTags.value.team.map((card) => card.pullRequestId).sort()).toEqual([1910])
     expect(withTags.value.tagged.map((card) => card.pullRequestId)).toEqual([3001])
     expect(scopes).toEqual(["team", "full"])
   })
@@ -511,13 +584,28 @@ describe("loadBoard", () => {
       threads: [],
       reviewers: [{ id: me, vote: 0, isRequired: false, hasDeclined: false }],
     })
+    const olderOpen = pullRequest({
+      id: 51,
+      createdAt: "2026-06-01T12:00:00Z",
+      creatorId: teammate,
+      creatorName: "Pat Lee",
+      creatorImageUrl: "https://example.test/pat.png",
+      threads: [],
+      reviewers: [],
+    })
+    const youngerOpen = pullRequest({
+      id: 11,
+      createdAt: "2026-08-01T12:00:00Z",
+      threads: [],
+      reviewers: [],
+    })
     const reader: AdoReader = {
       async readPullRequests() {
         return {
           ok: true,
           value: {
             userId: me,
-            pullRequests: [younger, tagged, older],
+            pullRequests: [younger, tagged, older, olderOpen, youngerOpen],
             failedProjects: [],
             teammateIds: [teammate],
           },
@@ -582,7 +670,7 @@ describe("loadBoard", () => {
     const first = await loadPullRequests(reader, "full", true)
     expect(first.ok).toBe(true)
     if (!first.ok) return
-    expect(first.value.team.map((card) => card.pullRequestId)).toEqual([50, 10])
+    expect(first.value.team.map((card) => card.pullRequestId)).toEqual([51, 11])
     expect(first.value.team.map((card) => card.createdAt)).toEqual(["2026-06-01T12:00:00Z", "2026-08-01T12:00:00Z"])
     expect(first.value.team[0]?.author?.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
     expect(first.value.tagged.map((card) => card.pullRequestId)).toEqual([40])

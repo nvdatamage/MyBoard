@@ -173,7 +173,7 @@ If Azure DevOps rejects the token, the board says it needs Code (Read) and Work 
 
 Once **http://localhost:10001/** is up, open **Settings** (the gear in the header). You should see yourself on the team list, labeled **Me**. That is how you know the PAT and organization are working.
 
-Then search for people in that org and add anyone you want on this board's team. This list is a local store for your user and this app. It is not your Azure DevOps team(s) and it does not have to match them. You can add people in any combination and change the list later. Approved PRs and Open PRs use it.
+Then search for people in that org and add anyone you want on this board's team. This list is a local store for your user and this app. It is not your Azure DevOps team(s) and it does not have to match them. You can add people in any combination and change the list later. Ready to merge and Review code use it.
 
 ## Agent workflow (this project and others)
 
