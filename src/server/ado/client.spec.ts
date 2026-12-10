@@ -3,6 +3,8 @@ import {
   avatarSrc,
   buildBoard,
   codeSelectionFailedMessage,
+  projectBuildForbiddenMessage,
+  projectFailureMessage,
   emptyReplyMessage,
   maxReplyCharacters,
   missingTokenMessage,
@@ -1058,5 +1060,337 @@ describe("pull request thread writes", () => {
     const rejectedResult = await rejected.resolveThread(target)
     expect(rejectedResult).toEqual({ ok: false, message: rejectedTokenMessage })
     assertClean(rejectedResult)
+  })
+})
+
+describe("wounded pipelines reader", () => {
+  function definition(name: string, result: string | null, extras: Record<string, unknown> = {}) {
+    return {
+      id: name.length,
+      name,
+      path: name === "Nested" ? "\\Tools\\CI" : "\\",
+      queueStatus: extras.queueStatus ?? "enabled",
+      project: { name: "Beta" },
+      ...(result === null
+        ? {}
+        : {
+            latestBuild: {
+              id: 88,
+              buildNumber: "2024",
+              result,
+              status: result ? "completed" : "inProgress",
+              finishTime: "2026-07-15T20:30:00Z",
+              _links: { web: { href: "https://dev.azure.com/example/Beta/_build/results?buildId=88&view=results" } },
+            },
+          }),
+      ...extras,
+    }
+  }
+
+  it("keeps a failed latest run and drops succeeded, canceled, in-progress, and never-run", async () => {
+    const seen: string[] = []
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({ ok: true, value: [{ id: "proj-beta", name: "Beta" }] }),
+      fetch: routeFetch((url) => {
+        if (url.pathname.endsWith("/_apis/build/definitions")) {
+          return jsonResponse({
+            value: [
+              definition("Red", "failed"),
+              definition("Green", "succeeded"),
+              definition("Stopped", "canceled"),
+              definition("Partial", "partiallySucceeded"),
+              definition("Running", null, { latestBuild: { id: 5, status: "inProgress", result: null } }),
+              definition("New", null),
+              definition("Paused", "failed", { queueStatus: "paused" }),
+            ],
+          })
+        }
+        return undefined
+      }, seen),
+    })
+    const result = await reader.readWoundedPipelines()
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.cards.map((card) => card.name)).toEqual(["Red", "Paused"])
+    expect(result.value.noProjectsSaved).toBe(false)
+    expect(seen.some((url) => url.includes("includeLatestBuilds=true"))).toBe(true)
+    expect(seen.some((url) => url.includes("api-version=7.1"))).toBe(true)
+    expect(JSON.stringify(result).includes(fakeToken)).toBe(false)
+  })
+
+  it("does not call the build API when no projects are saved", async () => {
+    const seen: string[] = []
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      listProjects: () => ({ ok: true, value: [] }),
+      fetch: async (input) => {
+        seen.push(input)
+        return jsonResponse({ value: [] })
+      },
+    })
+    const result = await reader.readWoundedPipelines()
+    expect(result).toEqual({ ok: true, value: { cards: [], errors: [], noProjectsSaved: true } })
+    expect(seen).toEqual([])
+  })
+
+  it("maps 403 to Build (Read) and still reads pull requests", async () => {
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({ ok: true, value: [{ id: "proj-beta", name: "Beta" }] }),
+      fetch: routeFetch((url) => {
+        if (url.pathname.includes("/_apis/build/definitions")) return jsonResponse({ message: fakeToken }, { status: 403 })
+        if (url.pathname.endsWith("/_apis/connectionData")) {
+          return jsonResponse({ authenticatedUser: { id: me, displayName: "Casey" } })
+        }
+        if (url.pathname.endsWith("/_apis/projects")) return jsonResponse({ value: [] })
+        return undefined
+      }),
+    })
+    const wounded = await reader.readWoundedPipelines()
+    expect(wounded.ok).toBe(true)
+    if (!wounded.ok) return
+    expect(wounded.value.errors.join(" ")).toContain("Build (Read)")
+    expect(wounded.value.errors.join(" ")).not.toBe(projectFailureMessage("Beta"))
+    const pulls = await reader.readPullRequests("created")
+    expect(pulls.ok).toBe(true)
+    if (!pulls.ok) return
+    expect(pulls.value.pullRequests).toEqual([])
+  })
+
+  it("names the project that failed and keeps the other project's card", async () => {
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({
+        ok: true,
+        value: [
+          { id: "proj-alpha", name: "Alpha" },
+          { id: "proj-beta", name: "Beta" },
+        ],
+      }),
+      fetch: routeFetch((url) => {
+        if (url.pathname.includes("/Alpha/_apis/build/definitions")) return jsonResponse({}, { status: 500 })
+        if (url.pathname.includes("/Beta/_apis/build/definitions")) {
+          return jsonResponse({ value: [definition("Red", "failed")] })
+        }
+        return undefined
+      }),
+    })
+    const result = await reader.readWoundedPipelines()
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.cards.map((card) => card.name)).toEqual(["Red"])
+    expect(result.value.errors).toContain(projectFailureMessage("Alpha"))
+  })
+
+  it("keeps the other project's card when one project throws", async () => {
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({
+        ok: true,
+        value: [
+          { id: "proj-alpha", name: "Alpha" },
+          { id: "proj-beta", name: "Beta" },
+        ],
+      }),
+      fetch: routeFetch((url) => {
+        if (url.pathname.includes("/Alpha/_apis/build/definitions")) throw new Error("network down")
+        if (url.pathname.includes("/Beta/_apis/build/definitions")) {
+          return jsonResponse({ value: [definition("Red", "failed")] })
+        }
+        return undefined
+      }),
+    })
+    const result = await reader.readWoundedPipelines()
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.cards.map((card) => card.name)).toEqual(["Red"])
+    expect(result.value.errors).toContain(projectFailureMessage("Alpha"))
+    expect(result.value.errors.join(" ")).not.toContain("network down")
+  })
+
+  it("rejects the wounded read when one project returns 401", async () => {
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({
+        ok: true,
+        value: [
+          { id: "proj-alpha", name: "Alpha" },
+          { id: "proj-beta", name: "Beta" },
+        ],
+      }),
+      fetch: routeFetch((url) => {
+        if (url.pathname.includes("/Alpha/_apis/build/definitions")) return jsonResponse({}, { status: 401 })
+        if (url.pathname.includes("/Beta/_apis/build/definitions")) {
+          return jsonResponse({ value: [definition("Red", "failed")] })
+        }
+        return undefined
+      }),
+    })
+    const result = await reader.readWoundedPipelines()
+    expect(result).toEqual({ ok: false, message: rejectedTokenMessage })
+  })
+
+  it("reads each saved project once and does not scan the organization", async () => {
+    const seen: string[] = []
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({
+        ok: true,
+        value: [
+          { id: "proj-alpha", name: "Alpha" },
+          { id: "proj-beta", name: "Beta Tools" },
+        ],
+      }),
+      fetch: routeFetch((url) => {
+        if (url.pathname.includes("/_apis/build/definitions")) return jsonResponse({ value: [] })
+        return undefined
+      }, seen),
+    })
+    const result = await reader.readWoundedPipelines()
+    expect(result).toEqual({ ok: true, value: { cards: [], errors: [], noProjectsSaved: false } })
+    expect(seen).toHaveLength(2)
+    for (const url of seen) {
+      const parsed = new URL(url)
+      expect(parsed.pathname.endsWith("/_apis/build/definitions")).toBe(true)
+      expect(parsed.searchParams.get("includeLatestBuilds")).toBe("true")
+      expect(parsed.searchParams.get("api-version")).toBe("7.1")
+      expect(parsed.pathname.includes("/_apis/projects")).toBe(false)
+      expect(parsed.pathname.toLowerCase().includes("release")).toBe(false)
+    }
+    expect(seen.some((url) => url.includes("/Alpha/_apis/build/definitions"))).toBe(true)
+    expect(seen.some((url) => url.includes("/Beta%20Tools/_apis/build/definitions"))).toBe(true)
+  })
+
+  it("keeps at most four definition reads in flight", async () => {
+    const releases: Array<() => void> = []
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({
+        ok: true,
+        value: Array.from({ length: 6 }, (_, index) => ({ id: `proj-${index}`, name: `Project ${index}` })),
+      }),
+      fetch: () =>
+        new Promise((resolve) => {
+          releases.push(() => resolve(jsonResponse({ value: [] })))
+        }),
+    })
+    const pending = reader.readWoundedPipelines()
+    await vi.waitFor(() => expect(releases).toHaveLength(4))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(releases).toHaveLength(4)
+    releases[0]?.()
+    await vi.waitFor(() => expect(releases).toHaveLength(5))
+    releases[1]?.()
+    await vi.waitFor(() => expect(releases).toHaveLength(6))
+    for (const release of releases.slice(2)) release()
+    await expect(pending).resolves.toEqual({ ok: true, value: { cards: [], errors: [], noProjectsSaved: false } })
+  })
+
+  it("names Build (Read) for one forbidden project and keeps the other card", async () => {
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({
+        ok: true,
+        value: [
+          { id: "proj-alpha", name: "Alpha" },
+          { id: "proj-beta", name: "Beta" },
+        ],
+      }),
+      fetch: routeFetch((url) => {
+        if (url.pathname.includes("/Alpha/_apis/build/definitions")) return jsonResponse({}, { status: 403 })
+        if (url.pathname.includes("/Beta/_apis/build/definitions")) return jsonResponse({ value: [definition("Red", "failed")] })
+        return undefined
+      }),
+    })
+    const result = await reader.readWoundedPipelines()
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.cards.map((card) => card.name)).toEqual(["Red"])
+    expect(result.value.errors).toContain(projectBuildForbiddenMessage("Alpha"))
+    expect(result.value.errors.join(" ")).not.toContain("Code (Read)")
+  })
+
+  it("follows a continuation token for one project's definitions", async () => {
+    const seen: string[] = []
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({ ok: true, value: [{ id: "proj-beta", name: "Beta" }] }),
+      fetch: routeFetch((url) => {
+        if (!url.pathname.includes("/_apis/build/definitions")) return undefined
+        if (url.searchParams.get("continuationToken") === "page-2") {
+          return jsonResponse({
+            value: [{ ...definition("Second", "failed"), id: 2 }],
+          })
+        }
+        return jsonResponse(
+          { value: [{ ...definition("First", "failed"), id: 1 }] },
+          { headers: { "x-ms-continuationtoken": "page-2" } },
+        )
+      }, seen),
+    })
+    const result = await reader.readWoundedPipelines()
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.cards.map((card) => card.name).sort()).toEqual(["First", "Second"])
+    expect(seen.some((url) => url.includes("continuationToken=page-2"))).toBe(true)
+    expect(seen.every((url) => url.includes("includeLatestBuilds=true"))).toBe(true)
+  })
+
+  it("names a project whose definition payload cannot be parsed", async () => {
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({
+        ok: true,
+        value: [
+          { id: "proj-alpha", name: "Alpha" },
+          { id: "proj-beta", name: "Beta" },
+        ],
+      }),
+      fetch: routeFetch((url) => {
+        if (url.pathname.includes("/Alpha/_apis/build/definitions")) return jsonResponse({ value: [{ id: "bad" }] })
+        if (url.pathname.includes("/Beta/_apis/build/definitions")) return jsonResponse({ value: [definition("Red", "failed")] })
+        return undefined
+      }),
+    })
+    const result = await reader.readWoundedPipelines()
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.cards.map((card) => card.name)).toEqual(["Red"])
+    expect(result.value.errors).toContain(projectFailureMessage("Alpha"))
+  })
+
+  it("names a deleted saved project and keeps the other card", async () => {
+    const reader = adoReader({
+      env: { CLAUDE_ADO_PAT: fakeToken, ADO_ORGANIZATION: "example" },
+      onError() {},
+      listProjects: () => ({
+        ok: true,
+        value: [
+          { id: "proj-gone", name: "Gone" },
+          { id: "proj-beta", name: "Beta" },
+        ],
+      }),
+      fetch: routeFetch((url) => {
+        if (url.pathname.includes("/Gone/_apis/build/definitions")) return jsonResponse({}, { status: 404 })
+        if (url.pathname.includes("/Beta/_apis/build/definitions")) return jsonResponse({ value: [definition("Red", "failed")] })
+        return undefined
+      }),
+    })
+    const result = await reader.readWoundedPipelines()
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.cards.map((card) => card.name)).toEqual(["Red"])
+    expect(result.value.errors).toContain(projectFailureMessage("Gone"))
   })
 })

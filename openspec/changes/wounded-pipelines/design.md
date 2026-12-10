@@ -67,7 +67,7 @@ This reader maps 403 to a message that names **Build (Read)** and does not fail 
 
 `CREATE TABLE IF NOT EXISTS project (id TEXT PRIMARY KEY, name TEXT NOT NULL)` in `openTeamStore`. List/add/remove next to teammate operations. Constitution section 1 and 5: this file also stores selected projects. Section 6 still forbids a second library or file.
 
-Settings: after Your team, `<hr />`, then a clone of the team section (`settings-heading`, `settings-search-section`, `settings-search`, `settings-list`, `settings-person`, `settings-team`). Accessible name `Search projects`. Two-character floor, generation guard, prefix match on `GET /_apis/projects` names, cap 20, hide saved. Initials in the avatar slot from the project name. No Me row. Team heading stays Manage your team.
+Settings: after Your team, `<hr />`, then a clone of the team section (`settings-heading`, `settings-search-section`, `settings-search`, `settings-list`, `settings-person`, `settings-team`). Accessible name `Search projects`. Two-character floor, generation guard, prefix match on `GET /_apis/projects` names, cap 20, hide saved. The avatar slot shows the project image, not the default team image. For each shown project id, resolve its graph descriptor (`GET /_apis/graph/descriptors/{projectId}` on the identity host; the project id is the storage key) and use that descriptor’s `GraphProfile/MemberAvatars` image through the avatar proxy. That is the project picture, including a custom upload. Initials from the project name when the descriptor or image is missing or the image fails to load. Do not request `getDefaultTeamImageUrl`. No Me row. Team heading stays Manage your team. The logo is not stored; the project table stays `id` and `name`.
 
 ### Constitution and GETTING_STARTED
 

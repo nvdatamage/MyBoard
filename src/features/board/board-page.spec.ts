@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BoardPage, boardTabs, tabReadyHoldMs } from "./board-page"
 import {
+  chooseProjectsMessage,
   emptyTabMessage,
   missingTokenMessage,
   rejectedThreadsWriteMessage,
@@ -13,7 +14,7 @@ import {
   type PullRequestCard,
   type Result,
 } from "~/modules/board-policy/board-policy"
-import { type PullRequestPhasePayload, type ThreadPhasePayload } from "./load-board"
+import { type PullRequestPhasePayload, type ThreadPhasePayload, type WoundedPipelinesPayload } from "./load-board"
 import type { BoardPayload } from "./load-board"
 
 const fakeToken = "fake-ado-token-DO-NOT-LEAK"
@@ -269,13 +270,18 @@ describe("board page", () => {
       "Review code",
       "Comments on my PRs",
       "Replies to my reviews",
+      "Wounded pipelines",
     ])
+    expect(screen.getByRole("tablist", { name: "Board" })).toBeTruthy()
+    expect(screen.queryByRole("tablist", { name: "My pull requests" })).toBeNull()
     expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull()
     expect(screen.queryByRole("tab", { name: "Needs my review" })).toBeNull()
     expect(screen.queryByRole("tab", { name: "Team PRs" })).toBeNull()
     expect(screen.queryByRole("tab", { name: "Approved PRs" })).toBeNull()
     expect(screen.queryByRole("tab", { name: "Open PRs" })).toBeNull()
     expect(screen.queryByRole("tab", { name: "Replies to my comments" })).toBeNull()
+    expect(boardTabs.map((tab) => tab.id)).toEqual(["approved", "team", "comments", "replies", "wounded"])
+    expect(boardTabs.at(-1)).toEqual({ id: "wounded", label: "Wounded pipelines" })
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true")
     await waitIdle()
     expect(screen.queryByRole("checkbox", { name: "Group by pull request" })).toBeNull()
@@ -947,9 +953,11 @@ describe("board page", () => {
     expect(screen.getByRole("button", { name: "Refresh" }).getAttribute("aria-busy")).toBeNull()
     expect(document.body.textContent?.includes(fakeToken)).toBe(false)
     for (const tab of boardTabs) {
+      if (tab.id === "wounded") continue
       expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-loading")).toBeNull()
       expect(screen.getByRole("tab", { name: tab.label }).querySelector(".tab-count-ready")).toBeNull()
     }
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).querySelector(".tab-count-loading")).toBeNull()
   })
 
   it("restores the prior board when phase two fails hard", async () => {
@@ -2602,5 +2610,392 @@ describe("age order on the board page", () => {
     expect(screen.getByText("Dated open")).toBeTruthy()
     expect(document.body.textContent?.includes("2026-05-05T05:05:05Z")).toBe(false)
     expect(document.querySelector("time")).toBeNull()
+  })
+})
+
+const woundedCard = {
+  key: "Beta:41",
+  definitionId: 41,
+  name: "CI",
+  project: "Beta",
+  runNumber: "2024",
+  finishTime: "Jul 15, 2026, 3:30 PM CDT",
+  adoUrl: "https://dev.azure.com/example/Beta/_build/results?buildId=88&view=results",
+}
+
+function woundedOk(value: WoundedPipelinesPayload): Result<WoundedPipelinesPayload> {
+  return { ok: true, value }
+}
+
+describe("wounded pipelines tab", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("starts the read on full load and does not hold Ready to merge", async () => {
+    vi.useFakeTimers()
+    const wounded = deferred<Result<WoundedPipelinesPayload>>()
+    let woundedCalls = 0
+    let pullCalls = 0
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => {
+          pullCalls += 1
+          return phaseOne(payload)
+        },
+        loadThreads: async () => phaseTwo(payload),
+        loadWoundedPipelines: () => {
+          woundedCalls += 1
+          return wounded.promise
+        },
+      }),
+    )
+    await waitFor(() => expect(woundedCalls).toBe(1))
+    expect(pullCalls).toBe(1)
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).classList.contains("tab-loading")).toBe(true)
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-ready")).toBeTruthy(),
+    )
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).querySelector(".tab-count-loading")).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+    expect(tabNotch("Ready to merge")?.textContent).toBe("1")
+    expect(screen.getByRole("tab", { name: "Ready to merge" }).querySelector(".tab-count-ready")).toBeNull()
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).querySelector(".tab-count-loading")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitFor(() => expect(pullCalls).toBe(2))
+    expect(woundedCalls).toBe(1)
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).querySelector(".tab-count-loading")).toBeTruthy()
+    wounded.resolve(woundedOk({ cards: [woundedCard], errors: [], noProjectsSaved: false }))
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Wounded pipelines" }).querySelector(".tab-count-ready")).toBeTruthy(),
+    )
+    await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+    expect(tabNotch("Wounded pipelines")?.textContent).toBe("1")
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).querySelector(".tab-count-loading")).toBeNull()
+  })
+
+  it("does not refetch when the tab is selected and refreshes only this tab", async () => {
+    vi.useFakeTimers()
+    let woundedCalls = 0
+    let pullCalls = 0
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => {
+          pullCalls += 1
+          return phaseOne(payload)
+        },
+        loadThreads: async () => phaseTwo(payload),
+        loadWoundedPipelines: async () => {
+          woundedCalls += 1
+          return woundedOk({ cards: [woundedCard], errors: [], noProjectsSaved: false })
+        },
+      }),
+    )
+    await waitFor(() => expect(woundedCalls).toBe(1))
+    await waitFor(() => expect(pullCalls).toBe(1))
+    await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    expect(screen.getByText("CI")).toBeTruthy()
+    expect(woundedCalls).toBe(1)
+    expect(pullCalls).toBe(1)
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitFor(() => expect(pullCalls).toBe(2))
+    expect(woundedCalls).toBe(1)
+    await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitFor(() => expect(woundedCalls).toBe(2))
+    expect(pullCalls).toBe(2)
+  })
+
+  it("asks for projects when none are saved and says nothing matches when saved projects are green", async () => {
+    const { unmount } = render(() =>
+      BoardPage({
+        ...loaders(payload),
+        loadWoundedPipelines: async () => woundedOk({ cards: [], errors: [], noProjectsSaved: true }),
+      }),
+    )
+    await waitIdle()
+    expect(tabNotch("Wounded pipelines")?.textContent).toBe("0")
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    const emptyPanel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(emptyPanel?.textContent).toContain(chooseProjectsMessage)
+    expect(emptyPanel?.textContent).not.toContain(emptyTabMessage)
+    expect(emptyPanel?.querySelector("article.card")).toBeNull()
+    unmount()
+
+    render(() =>
+      BoardPage({
+        ...loaders({ ...payload, approved: [] }),
+        loadWoundedPipelines: async () => woundedOk({ cards: [], errors: [], noProjectsSaved: false }),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.textContent).toContain(emptyTabMessage)
+    expect(panel?.textContent).not.toContain(chooseProjectsMessage)
+    expect(panel?.textContent).not.toContain(approvedCard.title)
+  })
+
+  it("shows a Build (Read) error without clearing Ready to merge", async () => {
+    render(() =>
+      BoardPage({
+        ...loaders(payload),
+        loadWoundedPipelines: async () =>
+          woundedOk({
+            cards: [],
+            errors: ["Could not read project Alpha. The token needs Build (Read) on that Azure DevOps organization."],
+            noProjectsSaved: false,
+          }),
+      }),
+    )
+    await waitIdle()
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText(/Build \(Read\)/)).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    expect(document.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).not.toContain(emptyTabMessage)
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+  })
+
+  it("keeps the last wounded cards when a later read fails", async () => {
+    let calls = 0
+    render(() =>
+      BoardPage({
+        ...loaders(payload),
+        loadWoundedPipelines: async () => {
+          calls += 1
+          if (calls === 1) return woundedOk({ cards: [woundedCard], errors: [], noProjectsSaved: false })
+          return { ok: false, message: "Could not read Azure DevOps." }
+        },
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    expect(screen.getByText("CI")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText("Could not read Azure DevOps.")).toBeTruthy()
+    expect(screen.getByText("CI")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+  })
+
+  it("keeps a pending wounded read when the pull-request load fails", async () => {
+    vi.useFakeTimers()
+    const pulls = deferred<Result<PullRequestPhasePayload>>()
+    const wounded = deferred<Result<WoundedPipelinesPayload>>()
+    render(() =>
+      BoardPage({
+        loadPullRequests: () => pulls.promise,
+        loadThreads: async () => phaseTwo(payload),
+        loadWoundedPipelines: () => wounded.promise,
+      }),
+    )
+    pulls.resolve({ ok: false, message: "Could not read Azure DevOps." })
+    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy())
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).querySelector(".tab-count-loading")).toBeTruthy()
+    wounded.resolve(woundedOk({ cards: [woundedCard], errors: [], noProjectsSaved: false }))
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Wounded pipelines" }).querySelector(".tab-count-ready")).toBeTruthy(),
+    )
+    await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+    expect(tabNotch("Wounded pipelines")?.textContent).toBe("1")
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    expect(screen.getByText("CI")).toBeTruthy()
+  })
+
+  it("keeps wounded cards already applied when the pull-request load fails", async () => {
+    vi.useFakeTimers()
+    const pulls = deferred<Result<PullRequestPhasePayload>>()
+    render(() =>
+      BoardPage({
+        loadPullRequests: () => pulls.promise,
+        loadThreads: async () => phaseTwo(payload),
+        loadWoundedPipelines: async () => woundedOk({ cards: [woundedCard], errors: [], noProjectsSaved: false }),
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Wounded pipelines" }).querySelector(".tab-count-ready")).toBeTruthy(),
+    )
+    pulls.resolve({ ok: false, message: "Could not read Azure DevOps." })
+    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy())
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).querySelector(".tab-count-ready")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    expect(screen.getByText("CI")).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+    expect(tabNotch("Wounded pipelines")?.textContent).toBe("1")
+  })
+
+  it("shows counters on the four pull-request tabs while Wounded pipelines is still loading", async () => {
+    vi.useFakeTimers()
+    const wounded = deferred<Result<WoundedPipelinesPayload>>()
+    const board = { ...payload, team: [teamCard], replies: [commentCard] }
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => phaseOne(board),
+        loadThreads: async () => phaseTwo(board),
+        loadWoundedPipelines: () => wounded.promise,
+      }),
+    )
+    for (const name of ["Ready to merge", "Review code", "Comments on my PRs", "Replies to my reviews"]) {
+      await waitFor(() => expect(screen.getByRole("tab", { name }).querySelector(".tab-count-ready")).toBeTruthy())
+      expect(screen.getByRole("tab", { name }).classList.contains("tab-loading")).toBe(false)
+    }
+    const woundedTab = screen.getByRole("tab", { name: "Wounded pipelines" })
+    expect(woundedTab.classList.contains("tab-loading")).toBe(true)
+    expect(woundedTab.querySelector(".tab-count-loading")).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+    expect(tabNotch("Ready to merge")?.textContent).toBe("1")
+    expect(tabNotch("Review code")?.textContent).toBe("1")
+    expect(tabNotch("Comments on my PRs")?.textContent).toBe("1")
+    expect(tabNotch("Replies to my reviews")?.textContent).toBe("1")
+    expect(woundedTab.querySelector(".tab-count-loading")).toBeTruthy()
+  })
+
+  it("does not read threads when Wounded pipelines is refreshed", async () => {
+    vi.useFakeTimers()
+    let woundedCalls = 0
+    let threadCalls = 0
+    render(() =>
+      BoardPage({
+        loadPullRequests: async () => phaseOne(payload),
+        loadThreads: async () => {
+          threadCalls += 1
+          return phaseTwo(payload)
+        },
+        loadWoundedPipelines: async () => {
+          woundedCalls += 1
+          return woundedOk({ cards: [woundedCard], errors: [], noProjectsSaved: false })
+        },
+      }),
+    )
+    await waitFor(() => expect(woundedCalls).toBe(1))
+    await waitFor(() => expect(threadCalls).toBe(1))
+    await vi.advanceTimersByTimeAsync(tabReadyHoldMs)
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitFor(() => expect(woundedCalls).toBe(2))
+    expect(threadCalls).toBe(1)
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("opens the failed run from the board and stays on Wounded pipelines", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null)
+    const folderCard = { ...woundedCard, folder: "\\Tools\\CI" }
+    render(() =>
+      BoardPage({
+        ...loaders(payload),
+        loadWoundedPipelines: async () => woundedOk({ cards: [folderCard], errors: [], noProjectsSaved: false }),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])')
+    expect(panel?.textContent).toContain("\\Tools\\CI")
+    expect(panel?.querySelector("button")).toBeNull()
+    expect(panel?.querySelector(".avatar")).toBeNull()
+    const article = panel?.querySelector("article.card")
+    expect(article).toBeTruthy()
+    fireEvent.click(article!)
+    expect(open).toHaveBeenCalledWith(folderCard.adoUrl, "_blank", "noopener")
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("heading", { name: "CI" })).toBeTruthy()
+    open.mockRestore()
+  })
+
+  it("shows Beta's card and names Alpha when one project fails", async () => {
+    render(() =>
+      BoardPage({
+        ...loaders(payload),
+        loadWoundedPipelines: async () =>
+          woundedOk({
+            cards: [woundedCard],
+            errors: ["Could not read project Alpha."],
+            noProjectsSaved: false,
+          }),
+      }),
+    )
+    await waitIdle()
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Fetch problems" }))
+    expect(screen.getByText("Could not read project Alpha.")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    expect(screen.getByText("CI")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Ready to merge" }))
+    expect(screen.getByText(approvedCard.title)).toBeTruthy()
+  })
+
+  it("leaves Wounded pipelines selected when Settings closes", async () => {
+    render(() => BoardPage(loaders(payload)))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).getAttribute("aria-selected")).toBe("true")
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
+    expect(screen.getByRole("tab", { name: "Wounded pipelines" }).getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("keeps wounded cards when a project is removed until this tab refreshes", async () => {
+    let woundedCalls = 0
+    let projects = [{ id: "proj-alpha", name: "Alpha" }]
+    render(() =>
+      BoardPage({
+        ...loaders(payload),
+        loadWoundedPipelines: async () => {
+          woundedCalls += 1
+          if (woundedCalls === 1) return woundedOk({ cards: [woundedCard], errors: [], noProjectsSaved: false })
+          return woundedOk({ cards: [], errors: [], noProjectsSaved: true })
+        },
+        listProjects: async () => ({ ok: true, value: [...projects] }),
+        removeProject: async (id) => {
+          projects = projects.filter((project) => project.id !== id)
+          return { ok: true, value: [...projects] }
+        },
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    expect(screen.getByText("CI")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Alpha" }))
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove Alpha" })).toBeNull())
+    expect(woundedCalls).toBe(1)
+    expect(screen.getByText("CI")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitFor(() => expect(woundedCalls).toBe(2))
+    await waitFor(() => expect(screen.queryByText("CI")).toBeNull())
+    expect(screen.getByText(chooseProjectsMessage)).toBeTruthy()
+  })
+
+  it("does not reload wounded pipelines when a project is added", async () => {
+    let woundedCalls = 0
+    render(() =>
+      BoardPage({
+        ...loaders(payload),
+        loadWoundedPipelines: async () => {
+          woundedCalls += 1
+          return woundedOk({ cards: [woundedCard], errors: [], noProjectsSaved: false })
+        },
+        searchProjects: async () => ({ ok: true, value: [{ id: "proj-beta", name: "Beta" }] }),
+        addProject: async () => ({ ok: true, value: [{ id: "proj-beta", name: "Beta" }] }),
+      }),
+    )
+    await waitIdle()
+    expect(woundedCalls).toBe(1)
+    fireEvent.click(screen.getByRole("tab", { name: "Wounded pipelines" }))
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    fireEvent.input(await screen.findByRole("searchbox", { name: "Search projects" }), { target: { value: "be" } })
+    fireEvent.click(await screen.findByRole("button", { name: "Beta" }))
+    expect(await screen.findByRole("button", { name: "Remove Beta" })).toBeTruthy()
+    expect(woundedCalls).toBe(1)
+    expect(screen.getByText("CI")).toBeTruthy()
   })
 })

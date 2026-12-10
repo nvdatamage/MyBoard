@@ -10,10 +10,18 @@ export type Teammate = {
   imageUrl?: string
 }
 
+export type SavedProject = {
+  id: string
+  name: string
+}
+
 export type TeamStore = {
   list(): Teammate[]
   add(teammate: Teammate, currentUserId: string): Teammate[]
   remove(id: string): Teammate[]
+  listProjects(): SavedProject[]
+  addProject(project: SavedProject): SavedProject[]
+  removeProject(id: string): SavedProject[]
   close(): void
 }
 
@@ -21,6 +29,11 @@ type TeammateRow = {
   id: string
   display_name: string
   image_url: string | null
+}
+
+type ProjectRow = {
+  id: string
+  name: string
 }
 
 export function openTeamStore(path: string = defaultRosterPath): TeamStore {
@@ -33,6 +46,10 @@ export function openTeamStore(path: string = defaultRosterPath): TeamStore {
       id TEXT PRIMARY KEY,
       display_name TEXT NOT NULL,
       image_url TEXT
+    );
+    CREATE TABLE IF NOT EXISTS project (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL
     )
   `)
 
@@ -56,7 +73,22 @@ export function openTeamStore(path: string = defaultRosterPath): TeamStore {
     return list()
   }
 
-  return { list, add, remove, close: () => db.close() }
+  function listProjects(): SavedProject[] {
+    const rows = db.prepare("SELECT id, name FROM project").all() as ProjectRow[]
+    return rows.map((row) => ({ id: row.id, name: row.name }))
+  }
+
+  function addProject(project: SavedProject): SavedProject[] {
+    db.prepare("INSERT OR REPLACE INTO project (id, name) VALUES (?, ?)").run(project.id, project.name)
+    return listProjects()
+  }
+
+  function removeProject(id: string): SavedProject[] {
+    db.prepare("DELETE FROM project WHERE id = ?").run(id)
+    return listProjects()
+  }
+
+  return { list, add, remove, listProjects, addProject, removeProject, close: () => db.close() }
 }
 
 function mapRow(row: TeammateRow): Teammate {

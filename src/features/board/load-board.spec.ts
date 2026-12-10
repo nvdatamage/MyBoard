@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { missingTokenMessage, rosterReadFailureMessage, type PullRequest } from "~/modules/board-policy/board-policy"
 import type { AdoReader, BoardRead, PullRequestScope } from "~/server/ado/client"
-import { loadBoard, loadPullRequests, loadThreads } from "./load-board"
+import { loadBoard, loadPullRequests, loadThreads, loadWoundedPipelines } from "./load-board"
 
 const fakeToken = "fake-ado-token-DO-NOT-LEAK"
 const me = "user-me"
@@ -148,6 +148,9 @@ describe("loadBoard", () => {
       async resolveThread() {
         return { ok: false, message: "unused" }
       },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
+      },
     }
     const first = await loadPullRequests(reader)
     expect(threadsSupplied).toBe(false)
@@ -211,6 +214,9 @@ describe("loadBoard", () => {
       async resolveThread() {
         return { ok: false, message: "unused" }
       },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
+      },
     }
     const first = await loadPullRequests(reader)
     expect(first.ok).toBe(true)
@@ -248,6 +254,9 @@ describe("loadBoard", () => {
       async resolveThread() {
         return { ok: false, message: "unused" }
       },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
+      },
     }
     const first = await loadPullRequests(reader)
     expect(first.ok).toBe(true)
@@ -281,6 +290,9 @@ describe("loadBoard", () => {
       },
       async resolveThread() {
         return { ok: false, message: "unused" }
+      },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
       },
     }
     const first = await loadPullRequests(reader)
@@ -335,6 +347,9 @@ describe("loadBoard", () => {
       },
       async resolveThread() {
         return { ok: false, message: "unused" }
+      },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
       },
     }
     const first = await loadPullRequests(reader, "team")
@@ -393,6 +408,9 @@ describe("loadBoard", () => {
       },
       async resolveThread() {
         return { ok: false, message: "unused" }
+      },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
       },
     }
     const without = await loadPullRequests(reader, "team", false)
@@ -456,6 +474,9 @@ describe("loadBoard", () => {
       async resolveThread() {
         return { ok: false, message: "unused" }
       },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
+      },
     }
     const without = await loadPullRequests(reader, "team", false)
     expect(without.ok).toBe(true)
@@ -492,6 +513,9 @@ describe("loadBoard", () => {
       async resolveThread() {
         return { ok: false, message: "unused" }
       },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
+      },
     }
     await loadPullRequests(reader, "replies")
     await loadPullRequests(reader)
@@ -517,6 +541,9 @@ describe("loadBoard", () => {
       },
       async resolveThread() {
         return { ok: false, message: "unused" }
+      },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
       },
     }
     expect(await loadBoard(reader)).toEqual({ ok: false, message: missingTokenMessage })
@@ -587,6 +614,9 @@ describe("loadBoard", () => {
       },
       async resolveThread() {
         return { ok: false, message: "unused" }
+      },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
       },
     }
     const result = await loadThreads(reader, {
@@ -716,6 +746,9 @@ describe("loadBoard", () => {
       async resolveThread() {
         return { ok: false, message: "unused" }
       },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
+      },
     }
     const first = await loadPullRequests(reader, "full", true)
     expect(first.ok).toBe(true)
@@ -741,5 +774,71 @@ describe("loadBoard", () => {
     if (!second.ok) return
     expect(second.value.unanswered.map((card) => card.threadId)).toEqual([3, 8])
     expect(second.value.unanswered.map((card) => card.comment.text)).toEqual(["earlier note", "later note"])
+  })
+
+  it("loads wounded pipelines without reading pull requests or threads", async () => {
+    let pulls = 0
+    let threads = 0
+    const reader: AdoReader = {
+      async readPullRequests() {
+        pulls += 1
+        return { ok: false, message: "unused" }
+      },
+      async readThreads() {
+        threads += 1
+        return { ok: false, message: "unused" }
+      },
+      async readBoard() {
+        return { ok: false, message: "unused" }
+      },
+      async loadCode() {
+        return { ok: false, message: "unused" }
+      },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
+      async readWoundedPipelines() {
+        return { ok: true, value: { cards: [], errors: ["Could not read project Alpha."], noProjectsSaved: false } }
+      },
+    }
+    expect(await loadWoundedPipelines(reader)).toEqual({
+      ok: true,
+      value: { cards: [], errors: ["Could not read project Alpha."], noProjectsSaved: false },
+    })
+    expect(pulls).toBe(0)
+    expect(threads).toBe(0)
+  })
+
+  it("does not read wounded pipelines while loading pull requests", async () => {
+    let wounded = 0
+    const reader: AdoReader = {
+      async readPullRequests() {
+        return { ok: false, message: missingTokenMessage }
+      },
+      async readThreads() {
+        return { ok: false, message: missingTokenMessage }
+      },
+      async readBoard() {
+        return { ok: false, message: missingTokenMessage }
+      },
+      async loadCode() {
+        return { ok: false, message: missingTokenMessage }
+      },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
+      async readWoundedPipelines() {
+        wounded += 1
+        return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
+      },
+    }
+    expect(await loadPullRequests(reader, "full")).toEqual({ ok: false, message: missingTokenMessage })
+    expect(wounded).toBe(0)
   })
 })

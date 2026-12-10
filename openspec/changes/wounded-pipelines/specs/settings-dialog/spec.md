@@ -20,7 +20,15 @@ After the Your team block, the settings panel SHALL show a horizontal rule and t
 
 #### Scenario: Same row styling
 - **WHEN** Your projects has a saved project and Your team has a saved teammate
-- **THEN** those rows share the same layout classes, and the project row shows initials in the avatar slot
+- **THEN** those rows share the same layout classes
+
+#### Scenario: Project logo
+- **WHEN** a project row has a logo
+- **THEN** the avatar slot shows that logo
+
+#### Scenario: Project initials
+- **WHEN** a project row has no logo
+- **THEN** the avatar slot shows initials from the project name
 
 ### Requirement: Project search
 The projects search field SHALL show a search icon inside the field. Its accessible name SHALL be "Search projects". Search SHALL run after two trimmed characters. Results SHALL be org projects whose names match, excluding already saved projects, capped at 20. Choosing a result SHALL save that project and remove it from the results. Remove SHALL be available on the saved row.

@@ -57,6 +57,34 @@ export const projectSchema = z
   })
   .passthrough()
 
+export const latestBuildSchema = z
+  .object({
+    id: z.number(),
+    buildNumber: z.string().nullish(),
+    result: z.string().nullish(),
+    status: z.string().nullish(),
+    finishTime: z.string().nullish(),
+    _links: z
+      .object({
+        web: z.object({ href: z.string().optional() }).optional(),
+      })
+      .optional(),
+  })
+  .passthrough()
+
+export const buildDefinitionSchema = z
+  .object({
+    id: z.number(),
+    name: z.string().optional(),
+    path: z.string().optional(),
+    queueStatus: z.string().optional(),
+    project: z.object({ name: z.string().optional() }).optional(),
+    latestBuild: latestBuildSchema.nullish(),
+  })
+  .passthrough()
+
+export type AdoBuildDefinition = z.infer<typeof buildDefinitionSchema>
+
 export const collectionSchema = <T extends z.ZodType>(item: T) =>
   z
     .object({

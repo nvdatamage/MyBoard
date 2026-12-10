@@ -10,6 +10,7 @@ import {
   type PullRequest,
   type PullRequestCard,
   type Result,
+  type WoundedPipelineCard,
 } from "~/modules/board-policy/board-policy"
 import type { CodeContextInput, CodeContextValue } from "~/modules/board-policy/board-policy"
 import type { AdoReader, BoardRead, PullRequestScope } from "~/server/ado/client"
@@ -146,4 +147,14 @@ export async function loadBoard(reader: AdoReader): Promise<Result<BoardPayload>
 
 export async function loadCommentCode(reader: AdoReader, input: CodeContextInput): Promise<Result<CodeContextValue>> {
   return reader.loadCode(input)
+}
+
+export type WoundedPipelinesPayload = {
+  cards: WoundedPipelineCard[]
+  errors: string[]
+  noProjectsSaved: boolean
+}
+
+export async function loadWoundedPipelines(reader: AdoReader): Promise<Result<WoundedPipelinesPayload>> {
+  return reader.readWoundedPipelines()
 }

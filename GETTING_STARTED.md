@@ -155,6 +155,7 @@ Create a Personal Access Token in Azure DevOps: User settings → Personal acces
   - **Code (Read)** — pull requests and file snippets
   - **Work Items (Read)** — linked work items on those PRs
   - **Pull Request Threads (Read & Write)** — reply on an existing thread and mark it Resolved
+  - **Build (Read)** — Wounded pipelines
 - Also needed for Settings teammate search: **Identity (Read)** and **Graph (Read)**
 - Listing org projects uses the same token; if project list fails, add **Project and Team (Read)**
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { mapHumanComments, mapPullRequest, mapReviewers, mapThread, mapThreadStatus, workItemProjectFromUrl } from "./mapper"
-import { pullRequestSchema, threadSchema, type AdoPullRequest, type AdoThread } from "./schemas"
+import { mapBuildDefinition, mapHumanComments, mapPullRequest, mapReviewers, mapThread, mapThreadStatus, workItemProjectFromUrl } from "./mapper"
+import { buildDefinitionSchema, pullRequestSchema, threadSchema, type AdoPullRequest, type AdoThread } from "./schemas"
 
 describe("mapper", () => {
   it("accepts null thread context from Azure DevOps", () => {
@@ -278,5 +278,94 @@ describe("mapper", () => {
     }
     const mapped = mapPullRequest({ pullRequest, project: "Platform", organization: "example", threads: [], workItems: [] })
     expect(mapped.creatorName).toBe("")
+  })
+})
+
+describe("build definition mapper", () => {
+  function parsed(latest: Record<string, unknown> | null) {
+    return buildDefinitionSchema.parse({
+      id: 41,
+      name: "CI",
+      path: "\\Tools\\CI",
+      queueStatus: "enabled",
+      project: { name: "Beta" },
+      ...(latest === null ? {} : { latestBuild: latest }),
+    })
+  }
+
+  it("maps a failed latest run", () => {
+    const mapped = mapBuildDefinition(
+      parsed({
+        id: 88,
+        buildNumber: "2024",
+        result: "failed",
+        finishTime: "2026-07-15T20:30:00Z",
+        _links: { web: { href: "https://dev.azure.com/example/Beta/_build/results?buildId=88" } },
+      }),
+      "Beta",
+    )
+    expect(mapped).toMatchObject({
+      id: 41,
+      name: "CI",
+      path: "\\Tools\\CI",
+      project: "Beta",
+      latestBuild: {
+        id: 88,
+        buildNumber: "2024",
+        result: "failed",
+        finishTime: "2026-07-15T20:30:00Z",
+        webUrl: "https://dev.azure.com/example/Beta/_build/results?buildId=88",
+      },
+    })
+  })
+
+  it("maps a succeeded latest run", () => {
+    expect(mapBuildDefinition(parsed({ id: 1, buildNumber: "1", result: "succeeded" }), "Beta").latestBuild?.result).toBe(
+      "succeeded",
+    )
+  })
+
+  it("maps a canceled latest run", () => {
+    expect(mapBuildDefinition(parsed({ id: 2, result: "canceled" }), "Beta").latestBuild?.result).toBe("canceled")
+  })
+
+  it("maps an in-progress latest run without a failed result", () => {
+    const mapped = mapBuildDefinition(parsed({ id: 3, status: "inProgress", result: null }), "Beta")
+    expect(mapped.latestBuild?.result).toBeUndefined()
+  })
+
+  it("maps a pipeline that has never run", () => {
+    expect(mapBuildDefinition(parsed(null), "Beta").latestBuild).toBeUndefined()
+  })
+
+  it("keeps a partially succeeded result and a paused queue", () => {
+    const mapped = mapBuildDefinition(
+      buildDefinitionSchema.parse({
+        id: 7,
+        name: "Nightly",
+        path: "\\",
+        queueStatus: "paused",
+        project: { name: "Beta" },
+        latestBuild: { id: 3, result: "partiallySucceeded", finishTime: "2026-07-15T20:30:00Z" },
+      }),
+      "Beta",
+    )
+    expect(mapped.queueStatus).toBe("paused")
+    expect(mapped.latestBuild?.result).toBe("partiallySucceeded")
+    expect(mapped.path).toBe("\\")
+  })
+
+  it("uses the saved project name when the definition omits one", () => {
+    const mapped = mapBuildDefinition(
+      buildDefinitionSchema.parse({
+        id: 8,
+        latestBuild: { id: 44, result: "failed" },
+      }),
+      "Alpha",
+    )
+    expect(mapped.project).toBe("Alpha")
+    expect(mapped.path).toBe("\\")
+    expect(mapped.name).toBe("")
+    expect(mapped.latestBuild).toEqual({ id: 44, buildNumber: "44", result: "failed" })
   })
 })

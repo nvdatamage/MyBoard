@@ -3,10 +3,12 @@ import { AuthorAvatar } from "./author-avatar"
 import { CommentCard } from "./comment-card"
 import { CommentDialog } from "./comment-dialog"
 import { PullRequestCard } from "./pull-request-card"
-import { SettingsPanel, type RosterPerson, type SettingsPanelProps, type TeamListValue } from "./settings-panel"
-import type { PullRequestPhasePayload, PullRequestScope, ThreadPhasePayload } from "./load-board"
+import { WoundedPipelineCard } from "./wounded-pipeline-card"
+import { SettingsPanel, type ProjectRow, type RosterPerson, type SettingsPanelProps, type TeamListValue } from "./settings-panel"
+import type { PullRequestPhasePayload, PullRequestScope, ThreadPhasePayload, WoundedPipelinesPayload } from "./load-board"
 import {
   applyReply,
+  chooseProjectsMessage,
   dropResolved,
   emptyTabMessage,
   initials,
@@ -19,6 +21,7 @@ import {
   type PullRequest,
   type PullRequestCard as PullRequestCardModel,
   type Result,
+  type WoundedPipelineCard as WoundedPipelineCardModel,
 } from "~/modules/board-policy/board-policy"
 
 export const tabReadyHoldMs = 700
@@ -28,6 +31,7 @@ export const boardTabs = [
   { id: "team", label: "Review code" },
   { id: "comments", label: "Comments on my PRs" },
   { id: "replies", label: "Replies to my reviews" },
+  { id: "wounded", label: "Wounded pipelines" },
 ] as const
 
 export type BoardTabId = (typeof boardTabs)[number]["id"]
@@ -38,6 +42,14 @@ function emptyRoster(): Promise<Result<RosterPerson[]>> {
 
 function emptyTeamList(): Promise<Result<TeamListValue>> {
   return Promise.resolve({ ok: true, value: { teammates: [], me: null } })
+}
+
+function emptyProjects(): Promise<Result<ProjectRow[]>> {
+  return Promise.resolve({ ok: true, value: [] })
+}
+
+function emptyWounded(): Promise<Result<WoundedPipelinesPayload>> {
+  return Promise.resolve({ ok: true, value: { cards: [], errors: [], noProjectsSaved: true } })
 }
 
 export type TabProgressStatus = "idle" | "loading" | "ready"
@@ -59,6 +71,7 @@ export type ThreadWriteInput = {
 export type BoardPageProps = {
   loadPullRequests: (scope?: PullRequestScope, includeTagged?: boolean) => Promise<Result<PullRequestPhasePayload>>
   loadThreads: (input: ThreadPhaseInput) => Promise<Result<ThreadPhasePayload>>
+  loadWoundedPipelines?: () => Promise<Result<WoundedPipelinesPayload>>
   loadCode?: (input: CodeContextInput) => Promise<Result<CodeContextValue>>
   replyToThread?: (input: ThreadWriteInput & { content: string }) => Promise<Result<DisplayComment>>
   resolveThread?: (input: ThreadWriteInput) => Promise<Result<true>>
@@ -71,14 +84,15 @@ type TabLists = {
   replies?: CommentCardModel[]
   team?: PullRequestCardModel[]
   tagged?: PullRequestCardModel[]
+  wounded?: WoundedPipelineCardModel[]
 }
 
 function allLoading(): Record<BoardTabId, TabProgressStatus> {
-  return { comments: "loading", approved: "loading", replies: "loading", team: "loading" }
+  return { comments: "loading", approved: "loading", replies: "loading", team: "loading", wounded: "loading" }
 }
 
-function allIdle(): Record<BoardTabId, TabProgressStatus> {
-  return { comments: "idle", approved: "idle", replies: "idle", team: "idle" }
+function idleGitTabs(prev: Record<BoardTabId, TabProgressStatus>): Record<BoardTabId, TabProgressStatus> {
+  return { ...prev, comments: "idle", approved: "idle", replies: "idle", team: "idle" }
 }
 
 function TabCountNotch(props: { count: number; status?: TabProgressStatus }): JSX.Element {
@@ -197,9 +211,12 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
   let settingsDialog: HTMLDialogElement | undefined
   const [refreshing, setRefreshing] = createSignal(true)
   const [tabStatus, setTabStatus] = createSignal<Record<BoardTabId, TabProgressStatus>>(allLoading())
-  const [errors, setErrors] = createSignal<string[]>([])
+  const [gitErrors, setGitErrors] = createSignal<string[]>([])
+  const [woundedErrors, setWoundedErrors] = createSignal<string[]>([])
+  const errors = () => [...gitErrors(), ...woundedErrors()]
   const [noticeOpen, setNoticeOpen] = createSignal(false)
   const [lists, setLists] = createSignal<TabLists>({})
+  const [noProjectsSaved, setNoProjectsSaved] = createSignal(false)
   const [openCard, setOpenCard] = createSignal<CommentCardModel | null>(null)
   const [code, setCode] = createSignal<CodeWindow | undefined>()
   const [codeFailed, setCodeFailed] = createSignal(false)
@@ -214,43 +231,60 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
   const [currentUserId, setCurrentUserId] = createSignal("")
   const [owner, setOwner] = createSignal<{ displayName: string; imageUrl?: string } | null>(null)
   const [writing, setWriting] = createSignal(false)
-  let holdTimer: ReturnType<typeof setTimeout> | undefined
+  let gitHold: ReturnType<typeof setTimeout> | undefined
+  let woundedHold: ReturnType<typeof setTimeout> | undefined
+  let woundedEpoch = 0
   let listed: TabLists = {}
 
-  function clearHold() {
-    if (holdTimer === undefined) return
-    clearTimeout(holdTimer)
-    holdTimer = undefined
+  function clearGitHold() {
+    if (gitHold === undefined) return
+    clearTimeout(gitHold)
+    gitHold = undefined
+  }
+
+  function clearWoundedHold() {
+    if (woundedHold === undefined) return
+    clearTimeout(woundedHold)
+    woundedHold = undefined
   }
 
   function fail(message: string, tab?: BoardTabId) {
-    clearHold()
-    setLists(listed)
-    setErrors([message])
+    clearGitHold()
+    setLists((prev) => ({ ...listed, wounded: prev.wounded }))
+    setGitErrors([message])
     setNoticeOpen(false)
     if (tab) setTabStatus((prev) => ({ ...prev, [tab]: "idle" }))
-    else setTabStatus(allIdle())
+    else setTabStatus(idleGitTabs)
     setRefreshing(false)
   }
 
   function finishReady(tab?: BoardTabId) {
-    clearHold()
-    holdTimer = setTimeout(() => {
-      holdTimer = undefined
+    clearGitHold()
+    gitHold = setTimeout(() => {
+      gitHold = undefined
       if (tab) setTabStatus((prev) => ({ ...prev, [tab]: "idle" }))
-      else setTabStatus(allIdle())
+      else setTabStatus(idleGitTabs)
       setRefreshing(false)
     }, tabReadyHoldMs)
   }
 
-  function scopeFor(tab: BoardTabId, tagged: boolean): PullRequestScope {
+  function finishWoundedReady(releaseRefresh: boolean) {
+    clearWoundedHold()
+    woundedHold = setTimeout(() => {
+      woundedHold = undefined
+      setTabStatus((prev) => ({ ...prev, wounded: "idle" }))
+      if (releaseRefresh) setRefreshing(false)
+    }, tabReadyHoldMs)
+  }
+
+  function scopeFor(tab: Exclude<BoardTabId, "wounded">, tagged: boolean): PullRequestScope {
     if (tab === "approved") return "team"
     if (tab === "team") return tagged ? "full" : "team"
     if (tab === "replies") return "replies"
     return "created"
   }
 
-  function publishTab(tab: BoardTabId, next: TabLists, messages: string[]) {
+  function publishTab(tab: Exclude<BoardTabId, "wounded">, next: TabLists, messages: string[]) {
     setLists((prev) => {
       if (tab === "comments") {
         return { ...prev, unanswered: next.unanswered, activeCommentsOnMyPrs: next.activeCommentsOnMyPrs }
@@ -259,18 +293,43 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
       if (tab === "team") return { ...prev, team: next.team, tagged: next.tagged }
       return { ...prev, replies: next.replies }
     })
-    setErrors(messages)
+    setGitErrors(messages)
     if (messages.length === 0) setNoticeOpen(false)
     setTabStatus((prev) => ({ ...prev, [tab]: "ready" }))
   }
 
+  function applyWounded(epoch: number, result: Result<WoundedPipelinesPayload>, releaseRefresh: boolean) {
+    if (epoch !== woundedEpoch) return
+    if (!result.ok) {
+      setWoundedErrors([result.message])
+      setNoticeOpen(false)
+      setTabStatus((prev) => ({ ...prev, wounded: "idle" }))
+      if (releaseRefresh) setRefreshing(false)
+      return
+    }
+    setLists((prev) => ({ ...prev, wounded: result.value.cards }))
+    setNoProjectsSaved(result.value.noProjectsSaved)
+    setWoundedErrors(result.value.errors)
+    if (result.value.errors.length === 0) setNoticeOpen(false)
+    setTabStatus((prev) => ({ ...prev, wounded: "ready" }))
+    finishWoundedReady(releaseRefresh)
+  }
+
   async function reload(target: "full" | BoardTabId) {
     const captured = target
+    const readsWounded = captured === "full" || captured === "wounded"
+    const woundedGeneration = readsWounded ? ++woundedEpoch : woundedEpoch
     listed = lists()
-    clearHold()
+    clearGitHold()
+    if (readsWounded) clearWoundedHold()
     setRefreshing(true)
     if (captured === "full") setTabStatus(allLoading())
     else setTabStatus((prev) => ({ ...prev, [captured]: "loading" }))
+    if (readsWounded) {
+      const loadWounded = props.loadWoundedPipelines ?? emptyWounded
+      void loadWounded().then((result) => applyWounded(woundedGeneration, result, captured === "wounded"))
+    }
+    if (captured === "wounded") return
     const tagged = captured === "team" && openTagged()
     const first = await props.loadPullRequests(
       captured === "full" ? "full" : scopeFor(captured, tagged),
@@ -295,7 +354,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
         team: first.value.team,
         tagged: first.value.tagged,
       }))
-      setErrors(first.value.errors)
+      setGitErrors(first.value.errors)
       if (first.value.errors.length === 0) setNoticeOpen(false)
       setTabStatus((prev) => ({ ...prev, approved: "ready", team: "ready" }))
       const second = await props.loadThreads(threadInput)
@@ -309,7 +368,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
         activeCommentsOnMyPrs: second.value.activeCommentsOnMyPrs,
         replies: second.value.replies,
       }))
-      setErrors(second.value.errors)
+      setGitErrors(second.value.errors)
       if (second.value.errors.length === 0) setNoticeOpen(false)
       setTabStatus((prev) => ({ ...prev, comments: "ready", replies: "ready" }))
       finishReady()
@@ -356,7 +415,8 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
   })
 
   onCleanup(() => {
-    clearHold()
+    clearGitHold()
+    clearWoundedHold()
   })
 
   async function openComment(card: CommentCardModel) {
@@ -385,7 +445,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
   }
 
   function showWriteError(message: string) {
-    setErrors([message])
+    setGitErrors([message])
     setNoticeOpen(true)
   }
 
@@ -473,7 +533,8 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
 
   function pullRequestCards(tab: BoardTabId) {
     if (tab === "approved") return approvedCards()
-    return openCards()
+    if (tab === "team") return openCards()
+    return []
   }
 
   function sourceDefined(tab: BoardTabId): boolean {
@@ -481,6 +542,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
     if (tab === "comments") return current.unanswered !== undefined
     if (tab === "approved") return current.approved !== undefined
     if (tab === "team") return current.team !== undefined
+    if (tab === "wounded") return current.wounded !== undefined
     return current.replies !== undefined
   }
 
@@ -488,11 +550,18 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
     if (tab === "comments") return commentCards("comments").length
     if (tab === "approved") return approvedCards().length
     if (tab === "team") return openCards().length
+    if (tab === "wounded") return lists().wounded?.length ?? 0
     return lists().replies?.length ?? 0
   }
 
   function showEmpty(tab: BoardTabId): boolean {
+    if (tab === "wounded" && woundedErrors().length > 0 && visibleCount(tab) === 0 && !noProjectsSaved()) return false
     return tabStatus()[tab] !== "loading" && sourceDefined(tab) && visibleCount(tab) === 0
+  }
+
+  function emptyCopy(tab: BoardTabId): string {
+    if (tab === "wounded" && noProjectsSaved()) return chooseProjectsMessage
+    return emptyTabMessage
   }
 
   return (
@@ -551,7 +620,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
       </header>
       <main class="column od-stack">
         <div class="tab-row od-row">
-          <div class="tabs" role="tablist" aria-label="My pull requests">
+          <div class="tabs" role="tablist" aria-label="Board">
             <For each={boardTabs}>
               {(tab) => (
                 <button
@@ -589,6 +658,21 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
         <For each={boardTabs}>
           {(tab) => (
             <div class="od-stack" role="tabpanel" hidden={selected() !== tab.id || undefined}>
+              <Show when={tab.id === "wounded"}>
+                <Show
+                  when={(lists().wounded?.length ?? 0) > 0}
+                  fallback={
+                    <Show when={showEmpty("wounded")}>
+                      <p class="empty">{emptyCopy("wounded")}</p>
+                    </Show>
+                  }
+                >
+                  <div class="board">
+                    <For each={lists().wounded ?? []}>{(card) => <WoundedPipelineCard card={card} />}</For>
+                  </div>
+                </Show>
+              </Show>
+              <Show when={tab.id !== "wounded"}>
               <Show when={tab.id === "comments" || tab.id === "replies"}>
                 <div class="tab-filters od-cluster">
                   <Show when={tab.id === "comments"}>
@@ -681,7 +765,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
                 }
                 fallback={
                   <Show when={showEmpty(tab.id)}>
-                    <p class="empty">{emptyTabMessage}</p>
+                    <p class="empty">{emptyCopy(tab.id)}</p>
                   </Show>
                 }
               >
@@ -695,7 +779,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
                           <div class="board">
                             <For each={commentCards(tab.id)}>
                               {(card) => (
-                                <CommentCard card={card} tab={tab.id} onOpen={() => void openComment(card)} />
+                                <CommentCard card={card} tab={tab.id === "wounded" ? "approved" : tab.id} onOpen={() => void openComment(card)} />
                               )}
                             </For>
                           </div>
@@ -710,7 +794,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
                               <div class="board">
                                 <For each={section.cards}>
                                   {(card) => (
-                                    <CommentCard card={card} tab={tab.id} onOpen={() => void openComment(card)} />
+                                    <CommentCard card={card} tab={tab.id === "wounded" ? "approved" : tab.id} onOpen={() => void openComment(card)} />
                                   )}
                                 </For>
                               </div>
@@ -730,7 +814,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
                               <div class="board">
                                 <For each={author.cards}>
                                   {(card) => (
-                                    <CommentCard card={card} tab={tab.id} onOpen={() => void openComment(card)} />
+                                    <CommentCard card={card} tab={tab.id === "wounded" ? "approved" : tab.id} onOpen={() => void openComment(card)} />
                                   )}
                                 </For>
                               </div>
@@ -745,7 +829,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
                                   <div class="board">
                                     <For each={section.cards}>
                                       {(card) => (
-                                        <CommentCard card={card} tab={tab.id} onOpen={() => void openComment(card)} />
+                                        <CommentCard card={card} tab={tab.id === "wounded" ? "approved" : tab.id} onOpen={() => void openComment(card)} />
                                       )}
                                     </For>
                                   </div>
@@ -764,7 +848,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
                     fallback={
                       <div class="board">
                         <For each={pullRequestCards(tab.id)}>
-                          {(card) => <PullRequestCard card={card} tab={tab.id} />}
+                          {(card) => <PullRequestCard card={card} tab={tab.id === "wounded" ? "approved" : tab.id} />}
                         </For>
                       </div>
                     }
@@ -774,13 +858,14 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
                         <section class="pr-section">
                           <h2 class="pr-section-heading">{section.heading}</h2>
                           <div class="board">
-                            <For each={section.cards}>{(card) => <PullRequestCard card={card} tab={tab.id} />}</For>
+                            <For each={section.cards}>{(card) => <PullRequestCard card={card} tab={tab.id === "wounded" ? "approved" : tab.id} />}</For>
                           </div>
                         </section>
                       )}
                     </For>
                   </Show>
                 </Show>
+              </Show>
               </Show>
             </div>
           )}
@@ -821,6 +906,10 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
             searchPeople={props.searchPeople ?? emptyRoster}
             addTeammate={props.addTeammate ?? emptyRoster}
             removeTeammate={props.removeTeammate ?? (async () => ({ ok: true, value: [] }))}
+            listProjects={props.listProjects ?? emptyProjects}
+            searchProjects={props.searchProjects ?? emptyProjects}
+            addProject={props.addProject ?? emptyProjects}
+            removeProject={props.removeProject ?? emptyProjects}
           />
         </div>
       </dialog>

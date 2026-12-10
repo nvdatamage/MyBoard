@@ -209,6 +209,91 @@ export function projectFailureMessage(project: string): string {
   return `Could not read project ${project}.`
 }
 
+export const rejectedBuildTokenMessage =
+  "The token was rejected. It needs Build (Read) on that Azure DevOps organization."
+
+export function projectBuildForbiddenMessage(project: string): string {
+  return `Could not read project ${project}. The token needs Build (Read) on that Azure DevOps organization.`
+}
+
+export const chooseProjectsMessage = "Choose projects in Settings."
+
+export type BuildLatest = {
+  id: number
+  buildNumber: string
+  result?: string
+  finishTime?: string
+  webUrl?: string
+}
+
+export type BuildDefinitionRecord = {
+  id: number
+  name: string
+  path: string
+  project: string
+  queueStatus?: string
+  latestBuild?: BuildLatest
+}
+
+export type WoundedPipelineCard = {
+  key: string
+  definitionId: number
+  name: string
+  project: string
+  runNumber: string
+  finishTime: string
+  folder?: string
+  adoUrl: string
+}
+
+export function woundedRunUrl(input: {
+  organization: string
+  project: string
+  buildId: number
+  webHref?: string
+}): string {
+  if (input.webHref) {
+    try {
+      if (new URL(input.webHref).hostname === "dev.azure.com") return input.webHref
+    } catch {
+      // A bad link falls back to the results page for this build.
+    }
+  }
+  return `https://dev.azure.com/${encodeURIComponent(input.organization)}/${encodeURIComponent(input.project)}/_build/results?buildId=${input.buildId}&view=results`
+}
+
+export function woundedPipelines(
+  definitions: readonly BuildDefinitionRecord[],
+  organization: string,
+  now: Date = new Date(),
+): WoundedPipelineCard[] {
+  const failed = definitions.filter((definition) => definition.latestBuild?.result === "failed")
+  const ordered = [...failed].sort((left, right) => {
+    const byTime = (left.latestBuild?.finishTime ?? "").localeCompare(right.latestBuild?.finishTime ?? "")
+    if (byTime !== 0) return byTime
+    return left.id - right.id
+  })
+  return ordered.map((definition) => {
+    const latest = definition.latestBuild!
+    const folder = definition.path.length > 1 ? definition.path : undefined
+    return {
+      key: `${definition.project}:${definition.id}`,
+      definitionId: definition.id,
+      name: definition.name,
+      project: definition.project,
+      runNumber: latest.buildNumber,
+      finishTime: latest.finishTime ? formatCentralTime(latest.finishTime, now) : "",
+      ...(folder ? { folder } : {}),
+      adoUrl: woundedRunUrl({
+        organization,
+        project: definition.project,
+        buildId: latest.id,
+        webHref: latest.webUrl,
+      }),
+    }
+  })
+}
+
 export function collapseWhitespace(text: string): string {
   return text.replace(/\s+/g, " ").trim()
 }

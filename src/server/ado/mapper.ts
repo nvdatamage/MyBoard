@@ -1,4 +1,5 @@
 import type {
+  BuildDefinitionRecord,
   FileRange,
   HumanComment,
   PullRequest,
@@ -7,7 +8,7 @@ import type {
   ThreadStatus,
   WorkItem,
 } from "~/modules/board-policy/board-policy"
-import type { AdoPullRequest, AdoThread, AdoWorkItem, AdoWorkItemRef } from "./schemas"
+import type { AdoBuildDefinition, AdoPullRequest, AdoThread, AdoWorkItem, AdoWorkItemRef } from "./schemas"
 
 export function mapThreadStatus(value: unknown): ThreadStatus | null {
   if (value === undefined || value === null || value === "" || value === 0) return null
@@ -153,5 +154,27 @@ export function mapPullRequest(input: {
     reviewers: mapReviewers(raw.reviewers),
     threads: input.threads.map(mapThread),
     workItems: input.workItems,
+  }
+}
+
+export function mapBuildDefinition(definition: AdoBuildDefinition, projectName: string): BuildDefinitionRecord {
+  const latest = definition.latestBuild
+  return {
+    id: definition.id,
+    name: definition.name ?? "",
+    path: definition.path ?? "\\",
+    project: definition.project?.name || projectName,
+    ...(definition.queueStatus ? { queueStatus: definition.queueStatus } : {}),
+    ...(latest
+      ? {
+          latestBuild: {
+            id: latest.id,
+            buildNumber: latest.buildNumber ?? String(latest.id),
+            ...(latest.result ? { result: latest.result } : {}),
+            ...(latest.finishTime ? { finishTime: latest.finishTime } : {}),
+            ...(latest._links?.web?.href ? { webUrl: latest._links.web.href } : {}),
+          },
+        }
+      : {}),
   }
 }

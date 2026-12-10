@@ -86,6 +86,12 @@ export const threadPhaseInput = z.object({
   rosterError: z.string().optional(),
 })
 
+export const loadWoundedPipelinesFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { defaultAdoReader } = await import("~/server/ado/client")
+  const { loadWoundedPipelines } = await import("./load-board")
+  return loadWoundedPipelines(defaultAdoReader())
+})
+
 export const loadThreadsFn = createServerFn({ method: "POST" })
   .validator(threadPhaseInput)
   .handler(async ({ data }) => {
@@ -167,4 +173,35 @@ export const removeTeammateFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { removeTeammate } = await import("~/server/roster/roster-actions")
     return removeTeammate(data.id)
+  })
+
+const projectInput = z.object({
+  id: z.string(),
+  name: z.string(),
+})
+
+export const listProjectsFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { listProjects } = await import("~/server/roster/roster-actions")
+  return listProjects()
+})
+
+export const searchProjectsFn = createServerFn({ method: "POST" })
+  .validator(z.object({ query: z.string() }))
+  .handler(async ({ data }) => {
+    const { searchProjects } = await import("~/server/roster/roster-actions")
+    return searchProjects(data.query)
+  })
+
+export const addProjectFn = createServerFn({ method: "POST" })
+  .validator(projectInput)
+  .handler(async ({ data }) => {
+    const { addProject } = await import("~/server/roster/roster-actions")
+    return addProject(data)
+  })
+
+export const removeProjectFn = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data }) => {
+    const { removeProject } = await import("~/server/roster/roster-actions")
+    return removeProject(data.id)
   })

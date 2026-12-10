@@ -11,6 +11,8 @@ import {
   dropResolved,
   filterOnlyMine,
   formatCentralTime,
+  woundedPipelines,
+  type BuildDefinitionRecord,
   isApproved,
   openPullRequests,
   orderPullRequestsByAge,
@@ -1846,5 +1848,240 @@ describe("displayed work items", () => {
     const items = [item(1, "Task"), item(2, "Feature")]
     displayedWorkItems(items)
     expect(items.map((entry) => entry.id)).toEqual([1, 2])
+  })
+})
+
+describe("wounded pipelines", () => {
+  const now = new Date("2026-07-17T17:00:00Z")
+
+  function definition(overrides: Partial<BuildDefinitionRecord> & Pick<BuildDefinitionRecord, "id">): BuildDefinitionRecord {
+    return {
+      name: `Pipeline ${overrides.id}`,
+      path: "\\",
+      project: "Beta",
+      latestBuild: {
+        id: overrides.id + 100,
+        buildNumber: "2024",
+        result: "failed",
+        finishTime: "2026-07-15T20:30:00Z",
+        webUrl: "https://dev.azure.com/example/Beta/_build/results?buildId=88&view=results",
+      },
+      ...overrides,
+    }
+  }
+
+  it("keeps only a latest result of failed", () => {
+    const cards = woundedPipelines(
+      [
+        definition({ id: 1, name: "Red" }),
+        definition({ id: 2, name: "Green", latestBuild: { id: 2, buildNumber: "1", result: "succeeded", finishTime: "2026-07-15T20:30:00Z" } }),
+        definition({ id: 3, name: "Canceled", latestBuild: { id: 3, buildNumber: "1", result: "canceled", finishTime: "2026-07-15T20:30:00Z" } }),
+        definition({ id: 4, name: "Partial", latestBuild: { id: 4, buildNumber: "1", result: "partiallySucceeded", finishTime: "2026-07-15T20:30:00Z" } }),
+        definition({ id: 5, name: "Running", latestBuild: { id: 5, buildNumber: "1", finishTime: "2026-07-15T20:30:00Z" } }),
+        definition({ id: 6, name: "New", latestBuild: undefined }),
+        definition({ id: 7, name: "Paused", queueStatus: "paused" }),
+      ],
+      "example",
+      now,
+    )
+    expect(cards.map((card) => card.name)).toEqual(["Red", "Paused"])
+    expect(cards[0]).toMatchObject({
+      project: "Beta",
+      runNumber: "2024",
+      finishTime: "Jul 15, 2026, 3:30 PM CDT",
+      adoUrl: "https://dev.azure.com/example/Beta/_build/results?buildId=88&view=results",
+    })
+    expect(cards[0]?.folder).toBeUndefined()
+  })
+
+  it("sorts oldest finish first, then lower definition id", () => {
+    const cards = woundedPipelines(
+      [
+        definition({ id: 9, latestBuild: { id: 9, buildNumber: "9", result: "failed", finishTime: "2026-07-15T21:00:00Z" } }),
+        definition({ id: 3, latestBuild: { id: 3, buildNumber: "3", result: "failed", finishTime: "2026-07-15T21:00:00Z" } }),
+        definition({ id: 2, latestBuild: { id: 2, buildNumber: "2", result: "failed", finishTime: "2026-07-15T18:00:00Z" } }),
+      ],
+      "example",
+      now,
+    )
+    expect(cards.map((card) => card.definitionId)).toEqual([2, 3, 9])
+  })
+
+  it("shows a folder only when the path is more than the root", () => {
+    const cards = woundedPipelines(
+      [definition({ id: 1, path: "\\Tools\\CI" }), definition({ id: 2, path: "\\" })],
+      "example",
+      now,
+    )
+    expect(cards.map((card) => card.folder)).toEqual(["\\Tools\\CI", undefined])
+  })
+
+  it("uses a dev.azure.com web link and otherwise builds the results URL", () => {
+    const linked = woundedPipelines(
+      [
+        definition({
+          id: 1,
+          latestBuild: {
+            id: 88,
+            buildNumber: "2024",
+            result: "failed",
+            finishTime: "2026-07-15T20:30:00Z",
+            webUrl: "https://dev.azure.com/example/Beta/_build/results?buildId=88&view=results",
+          },
+        }),
+      ],
+      "example",
+      now,
+    )
+    expect(linked[0]?.adoUrl).toBe("https://dev.azure.com/example/Beta/_build/results?buildId=88&view=results")
+    const fallback = woundedPipelines(
+      [
+        definition({
+          id: 4,
+          project: "Beta",
+          latestBuild: {
+            id: 88,
+            buildNumber: "2024",
+            result: "failed",
+            finishTime: "2026-07-15T20:30:00Z",
+            webUrl: "https://example.test/not-ado",
+          },
+        }),
+      ],
+      "example",
+      now,
+    )
+    expect(fallback[0]?.adoUrl).toBe("https://dev.azure.com/example/Beta/_build/results?buildId=88&view=results")
+  })
+
+  it("drops a paused pipeline unless the latest run failed", () => {
+    const cards = woundedPipelines(
+      [
+        definition({ id: 1, name: "Paused red", queueStatus: "paused" }),
+        definition({
+          id: 2,
+          name: "Paused green",
+          queueStatus: "paused",
+          latestBuild: { id: 2, buildNumber: "1", result: "succeeded", finishTime: "2026-07-15T20:30:00Z" },
+        }),
+        definition({
+          id: 3,
+          name: "Paused canceled",
+          queueStatus: "paused",
+          latestBuild: { id: 3, buildNumber: "1", result: "canceled", finishTime: "2026-07-15T20:30:00Z" },
+        }),
+        definition({
+          id: 4,
+          name: "Paused running",
+          queueStatus: "paused",
+          latestBuild: { id: 4, buildNumber: "1", finishTime: "2026-07-15T20:30:00Z" },
+        }),
+      ],
+      "example",
+      now,
+    )
+    expect(cards.map((card) => card.name)).toEqual(["Paused red"])
+  })
+
+  it("keeps a result only when it is exactly failed", () => {
+    const cards = woundedPipelines(
+      [
+        definition({ id: 1, name: "Exact" }),
+        definition({
+          id: 2,
+          name: "Capitalized",
+          latestBuild: { id: 2, buildNumber: "1", result: "Failed", finishTime: "2026-07-15T20:30:00Z" },
+        }),
+      ],
+      "example",
+      now,
+    )
+    expect(cards.map((card) => card.name)).toEqual(["Exact"])
+  })
+
+  it("labels a winter finish in CST", () => {
+    const cards = woundedPipelines(
+      [
+        definition({
+          id: 1,
+          latestBuild: {
+            id: 88,
+            buildNumber: "2024",
+            result: "failed",
+            finishTime: "2026-01-15T20:30:00Z",
+          },
+        }),
+      ],
+      "example",
+      new Date("2026-01-17T17:00:00Z"),
+    )
+    expect(cards[0]?.finishTime).toBe("Jan 15, 2026, 2:30 PM CST")
+  })
+
+  it("orders by the finish instant when one label is Yesterday", () => {
+    const cards = woundedPipelines(
+      [
+        definition({
+          id: 2,
+          name: "Yesterday",
+          latestBuild: { id: 2, buildNumber: "2", result: "failed", finishTime: "2026-07-16T18:00:00Z" },
+        }),
+        definition({
+          id: 1,
+          name: "Earlier week",
+          latestBuild: { id: 1, buildNumber: "1", result: "failed", finishTime: "2026-07-14T18:00:00Z" },
+        }),
+      ],
+      "example",
+      now,
+    )
+    expect(cards.map((card) => card.finishTime)).toEqual(["Jul 14, 2026, 1:00 PM CDT", "Yesterday, 1:00 PM CDT"])
+    expect(cards.map((card) => card.name)).toEqual(["Earlier week", "Yesterday"])
+  })
+
+  it("rejects a lookalike host and builds an encoded results URL", () => {
+    const cards = woundedPipelines(
+      [
+        definition({
+          id: 4,
+          project: "Beta Tools",
+          latestBuild: {
+            id: 88,
+            buildNumber: "2024",
+            result: "failed",
+            finishTime: "2026-07-15T20:30:00Z",
+            webUrl: "https://dev.azure.com.evil.example/phish",
+          },
+        }),
+        definition({
+          id: 5,
+          project: "Beta",
+          latestBuild: {
+            id: 90,
+            buildNumber: "2025",
+            result: "failed",
+            finishTime: "2026-07-15T21:00:00Z",
+            webUrl: "not a url",
+          },
+        }),
+        definition({
+          id: 6,
+          project: "Beta",
+          latestBuild: {
+            id: 91,
+            buildNumber: "2026",
+            result: "failed",
+            finishTime: "2026-07-15T22:00:00Z",
+          },
+        }),
+      ],
+      "my org",
+      now,
+    )
+    expect(cards.map((card) => card.adoUrl)).toEqual([
+      "https://dev.azure.com/my%20org/Beta%20Tools/_build/results?buildId=88&view=results",
+      "https://dev.azure.com/my%20org/Beta/_build/results?buildId=90&view=results",
+      "https://dev.azure.com/my%20org/Beta/_build/results?buildId=91&view=results",
+    ])
   })
 })

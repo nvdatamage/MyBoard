@@ -8,10 +8,12 @@ import {
   maxReplyCharacters,
   missingOrganizationMessage,
   missingTokenMessage,
+  projectBuildForbiddenMessage,
   projectFailureMessage,
   rejectedGraphTokenMessage,
   rejectedThreadsWriteMessage,
   rejectedTokenMessage,
+  woundedPipelines,
   replyTooLongMessage,
   rosterReadFailureMessage,
   type CodeContextInput,
@@ -20,10 +22,12 @@ import {
   type PullRequest,
   type Result,
   type WorkItem,
+  type WoundedPipelineCard,
 } from "~/modules/board-policy/board-policy"
-import { defaultRosterPath, openTeamStore } from "~/server/roster/team-store"
-import { mapHumanComments, mapPullRequest, mapThread, mapWorkItem, mapWorkItemRefs, workItemProjectFromUrl } from "./mapper"
+import { defaultRosterPath, openTeamStore, type SavedProject } from "~/server/roster/team-store"
+import { mapBuildDefinition, mapHumanComments, mapPullRequest, mapThread, mapWorkItem, mapWorkItemRefs, workItemProjectFromUrl } from "./mapper"
 import {
+  buildDefinitionSchema,
   collectionSchema,
   commentSchema,
   connectionDataSchema,
@@ -105,10 +109,17 @@ export type ThreadWriteTarget = {
 
 export type ReplyTarget = ThreadWriteTarget & { content: string }
 
+export type WoundedPipelineRead = {
+  cards: WoundedPipelineCard[]
+  errors: string[]
+  noProjectsSaved: boolean
+}
+
 export type AdoReader = {
   readPullRequests(scope?: PullRequestScope): Promise<Result<BoardRead>>
   readThreads(input: BoardRead): Promise<Result<BoardRead>>
   readBoard(): Promise<Result<BoardRead>>
+  readWoundedPipelines(): Promise<Result<WoundedPipelineRead>>
   loadCode(input: CodeContextInput): Promise<Result<CodeContextValue>>
   replyToThread(input: ReplyTarget): Promise<Result<DisplayComment>>
   resolveThread(input: ThreadWriteTarget): Promise<Result<true>>
@@ -119,6 +130,7 @@ export type AdoReaderOptions = {
   fetch?: FetchLike
   onError?: (info: { status: number; project?: string }) => void
   listTeammateIds?: () => Result<string[]>
+  listProjects?: () => Result<SavedProject[]>
   rosterPath?: string
 }
 
@@ -188,6 +200,20 @@ export function createAdoReader(options: AdoReaderOptions = {}): AdoReader {
     ((info: { status: number; project?: string }) => {
       console.error("Azure DevOps request failed", { status: info.status, project: info.project })
     })
+
+  function readSavedProjects(): Result<SavedProject[]> {
+    if (options.listProjects) return options.listProjects()
+    try {
+      const store = openTeamStore(options.rosterPath ?? defaultRosterPath)
+      try {
+        return { ok: true, value: store.listProjects() }
+      } finally {
+        store.close()
+      }
+    } catch {
+      return { ok: false, message: rosterReadFailureMessage }
+    }
+  }
 
   function readTeammateIds(): Result<string[]> {
     if (options.listTeammateIds) return options.listTeammateIds()
@@ -591,7 +617,84 @@ export function createAdoReader(options: AdoReaderOptions = {}): AdoReader {
     }
   }
 
-  return { readPullRequests, readThreads, readBoard, loadCode, replyToThread, resolveThread }
+  async function readProjectDefinitions(
+    token: string,
+    project: SavedProject,
+  ): Promise<{ ok: true; definitions: ReturnType<typeof mapBuildDefinition>[] } | { ok: false; forbidden: boolean; project: string }> {
+    const items: ReturnType<typeof mapBuildDefinition>[] = []
+    let current = `${base}/${encodeURIComponent(project.name)}/_apis/build/definitions?includeLatestBuilds=true`
+    while (true) {
+      const response = await fetchImpl(withApiVersion(current), {
+        headers: {
+          Accept: "application/json",
+          Authorization: authorizationHeader(token),
+        },
+      })
+      if (response.status === 401) {
+        onError({ status: 401, project: project.name })
+        throw new AdoAuthError()
+      }
+      if (response.status === 403) {
+        onError({ status: 403, project: project.name })
+        return { ok: false, forbidden: true, project: project.name }
+      }
+      if (!response.ok) {
+        onError({ status: response.status, project: project.name })
+        return { ok: false, forbidden: false, project: project.name }
+      }
+      const json: unknown = await response.json()
+      const parsed = collectionSchema(buildDefinitionSchema).parse(json).value ?? []
+      items.push(...parsed.map((definition) => mapBuildDefinition(definition, project.name)))
+      const continuation = response.headers.get("x-ms-continuationtoken")
+      const bodyToken =
+        json && typeof json === "object" && "continuationToken" in json
+          ? (json as { continuationToken?: string }).continuationToken
+          : undefined
+      const nextToken = continuation ?? bodyToken
+      if (!nextToken) break
+      const parsedUrl = new URL(withApiVersion(current))
+      parsedUrl.searchParams.set("continuationToken", nextToken)
+      current = parsedUrl.toString()
+    }
+    return { ok: true, definitions: items }
+  }
+
+  async function readWoundedPipelines(): Promise<Result<WoundedPipelineRead>> {
+    const token = readAccessToken(env)
+    if (!token) return { ok: false, message: missingTokenMessage }
+    if (!organization) return { ok: false, message: missingOrganizationMessage }
+    const saved = readSavedProjects()
+    if (!saved.ok) return saved
+    if (saved.value.length === 0) return { ok: true, value: { cards: [], errors: [], noProjectsSaved: true } }
+    try {
+      const perProject = await mapLimit(saved.value, projectConcurrency, async (project) => {
+        try {
+          return await readProjectDefinitions(token, project)
+        } catch (error) {
+          if (error instanceof AdoAuthError) throw error
+          return { ok: false as const, forbidden: false, project: project.name }
+        }
+      })
+      const definitions: ReturnType<typeof mapBuildDefinition>[] = []
+      const errors: string[] = []
+      for (const result of perProject) {
+        if (!result.ok) {
+          errors.push(result.forbidden ? projectBuildForbiddenMessage(result.project) : projectFailureMessage(result.project))
+          continue
+        }
+        definitions.push(...result.definitions)
+      }
+      return {
+        ok: true,
+        value: { cards: woundedPipelines(definitions, organization), errors, noProjectsSaved: false },
+      }
+    } catch (error) {
+      if (error instanceof AdoAuthError) return { ok: false, message: rejectedTokenMessage }
+      return { ok: false, message: error instanceof Error ? error.message : "Azure DevOps request failed." }
+    }
+  }
+
+  return { readPullRequests, readThreads, readBoard, readWoundedPipelines, loadCode, replyToThread, resolveThread }
 }
 
 export function defaultAdoReader(): AdoReader {
@@ -836,6 +939,71 @@ async function resolveStorageKey(
     return value
   } catch {
     return undefined
+  }
+}
+
+export function projectAvatarUrl(descriptor: string, organization: string): string {
+  return `${adoHosts(organization).base}/_apis/GraphProfile/MemberAvatars/${encodeURIComponent(descriptor)}`
+}
+
+function projectDescriptorUrl(organization: string, projectId: string): string {
+  const url = new URL(`${adoHosts(organization).identityBase}/_apis/graph/descriptors/${encodeURIComponent(projectId)}`)
+  url.searchParams.set("api-version", graphApiVersion)
+  return url.toString()
+}
+
+export async function projectImageUrls(ids: readonly string[], options: AdoReaderOptions = {}): Promise<Map<string, string>> {
+  const images = new Map<string, string>()
+  const env = options.env ?? process.env
+  const token = readAccessToken(env)
+  const organization = readOrganization(env)
+  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))]
+  if (!token || !organization || unique.length === 0) return images
+  const fetchImpl = options.fetch ?? fetch
+  await mapLimit(unique, 4, async (id) => {
+    try {
+      const { json } = await adoJson(fetchImpl, projectDescriptorUrl(organization, id), token, options.onError)
+      const descriptor = graphStorageKeySchema.parse(json).value?.trim()
+      if (!descriptor) return
+      images.set(id, projectAvatarUrl(descriptor, organization))
+    } catch {
+      // A missing project image falls back to initials.
+    }
+  })
+  return images
+}
+
+export async function listAdoProjects(
+  options: AdoReaderOptions = {},
+): Promise<Result<{ id: string; name: string }[]>> {
+  const env = options.env ?? process.env
+  const token = readAccessToken(env)
+  if (!token) return { ok: false, message: missingTokenMessage }
+  const organization = readOrganization(env)
+  if (!organization) return { ok: false, message: missingOrganizationMessage }
+  const fetchImpl = options.fetch ?? fetch
+  const { base } = adoHosts(organization)
+  try {
+    const projects: { id: string; name: string }[] = []
+    let continuation: string | undefined
+    do {
+      const url = new URL(`${base}/_apis/projects`)
+      url.searchParams.set("api-version", apiVersion)
+      if (continuation) url.searchParams.set("continuationToken", continuation)
+      const page = await adoJson(fetchImpl, url.toString(), token, options.onError)
+      const value = collectionSchema(projectSchema).parse(page.json).value ?? []
+      for (const project of value) {
+        const id = project.id?.trim()
+        const name = project.name.trim()
+        if (!id || !name) continue
+        projects.push({ id, name })
+      }
+      continuation = page.continuation
+    } while (continuation)
+    return { ok: true, value: projects }
+  } catch (error) {
+    if (error instanceof AdoAuthError) return { ok: false, message: rejectedTokenMessage }
+    return { ok: false, message: error instanceof Error ? error.message : "Azure DevOps request failed." }
   }
 }
 
