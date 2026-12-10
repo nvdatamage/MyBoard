@@ -63,6 +63,7 @@ const approvedCard: PullRequestCard = {
   adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/1766",
   creatorId: "user-me",
   creatorName: "Casey Nguyen",
+  createdAt: "",
   createdByCurrentUser: true,
   hasMergeConflicts: false,
 }
@@ -79,6 +80,7 @@ const teammateApprovedCard: PullRequestCard = {
   adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/1768",
   creatorId: "user-pat",
   creatorName: "Pat Lee",
+  createdAt: "",
   createdByCurrentUser: false,
   hasMergeConflicts: false,
 }
@@ -95,6 +97,7 @@ const taggedCard: PullRequestCard = {
   adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/1915",
   creatorId: "user-outside",
   creatorName: "Riley Chen",
+  createdAt: "",
   createdByCurrentUser: false,
   hasMergeConflicts: false,
   author: {
@@ -143,6 +146,7 @@ const mineOpenCard: PullRequestCard = {
   adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/12",
   creatorId: "user-me",
   creatorName: "Casey Nguyen",
+  createdAt: "",
   createdByCurrentUser: true,
   hasMergeConflicts: false,
   author: {
@@ -163,6 +167,7 @@ const teamCard: PullRequestCard = {
   adoUrl: "https://dev.azure.com/example/Beta/_git/api/pullrequest/1910",
   creatorId: "user-pat",
   creatorName: "Pat Lee",
+  createdAt: "",
   createdByCurrentUser: false,
   hasMergeConflicts: false,
   author: {
@@ -1288,6 +1293,30 @@ describe("board page", () => {
     expect((screen.getByRole("checkbox", { name: "Only mine" }) as HTMLInputElement).checked).toBe(true)
   })
 
+  it("places an older tagged pull request above a younger team pull request", async () => {
+    const olderTagged = { ...taggedCard, createdAt: "2026-07-01T12:00:00Z", title: "Older tagged" }
+    const youngerTeam = { ...teamCard, createdAt: "2026-07-03T12:00:00Z", title: "Younger team" }
+    render(() =>
+      BoardPage({
+        loadPullRequests: async (_scope, includeTagged) => {
+          if (includeTagged) {
+            return phaseOne({ ...payload, team: [youngerTeam], tagged: [olderTagged] })
+          }
+          return phaseOne({ ...payload, team: [youngerTeam] })
+        },
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
+    await waitFor(() => expect(screen.getByText("Older tagged")).toBeTruthy())
+    const titles = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) article.card h2.title')].map((node) =>
+      node.textContent?.trim(),
+    )
+    expect(titles).toEqual(["Older tagged", "Younger team"])
+  })
+
   it("clears the tag filter when Only mine is checked and ignores a tag click while Only mine is on", async () => {
     let calls = 0
     const seen: Array<{ scope?: string; includeTagged?: boolean }> = []
@@ -1838,3 +1867,457 @@ function follows(earlier: Element | null, later: Element | null): boolean {
   if (!earlier || !later) return false
   return Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING)
 }
+
+function panelTitles(): string[] {
+  return [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) article.card h2.title')].map(
+    (node) => node.textContent?.trim() ?? "",
+  )
+}
+
+function panelSectionHeadings(): string[] {
+  return [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) h2.pr-section-heading')].map(
+    (node) => node.textContent?.trim() ?? "",
+  )
+}
+
+function sectionCardTitles(heading: string): string[] {
+  const section = screen.getByRole("heading", { name: heading, level: 2 }).closest("section")
+  return [...(section?.querySelectorAll("article.card h2.title") ?? [])].map((node) => node.textContent?.trim() ?? "")
+}
+
+function innerSectionHeadings(heading: string): string[] {
+  const section = screen.getByRole("heading", { name: heading, level: 2 }).closest("section")
+  return [...(section?.querySelectorAll(":scope > .pr-section .pr-section-heading") ?? [])].map(
+    (node) => node.textContent?.trim() ?? "",
+  )
+}
+
+function openPanelCard(title: string) {
+  const heading = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) article.card h2.title')].find(
+    (node) => node.textContent?.trim() === title,
+  )
+  const article = heading?.closest("article")
+  if (!article) throw new Error(title)
+  fireEvent.click(article)
+}
+
+describe("age order on the board page", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const patOld = commentWith("pat-old", "pat", "Pat Lee", {
+    title: "Pat older",
+    pullRequestId: 40,
+    threadId: 2,
+  })
+  const rileyMiddle = commentWith("riley-middle", "riley", "Riley Chen", {
+    title: "Riley middle",
+    pullRequestId: 1,
+    threadId: 1,
+  })
+  const patYoung = commentWith("pat-young", "pat", "Pat Lee", {
+    title: "Pat younger",
+    pullRequestId: 5,
+    threadId: 9,
+  })
+
+  it("walks comment author sections from the oldest card and keeps cards inside oldest-first", async () => {
+    render(() => BoardPage(loaders({ ...payload, unanswered: [patOld, rileyMiddle, patYoung] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect(panelSectionHeadings()).toEqual(["Pat Lee", "Riley Chen"])
+    expect(sectionCardTitles("Pat Lee")).toEqual(["Pat older", "Pat younger"])
+    expect(sectionCardTitles("Riley Chen")).toEqual(["Riley middle"])
+  })
+
+  it("walks pull-request sections from the oldest card even when that id is higher", async () => {
+    render(() => BoardPage(loaders({ ...payload, unanswered: [patOld, rileyMiddle, patYoung] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by pull request" }))
+    expect(panelSectionHeadings()).toEqual(["PR 40 Pat older", "PR 1 Riley middle", "PR 5 Pat younger"])
+  })
+
+  it("nests pull-request sections inside author sections in walked order", async () => {
+    render(() => BoardPage(loaders({ ...payload, unanswered: [patOld, rileyMiddle, patYoung] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by pull request" }))
+    expect(panelSectionHeadings()).toEqual(["Pat Lee", "Riley Chen"])
+    expect(innerSectionHeadings("Pat Lee")).toEqual(["PR 40 Pat older", "PR 5 Pat younger"])
+    expect(innerSectionHeadings("Riley Chen")).toEqual(["PR 1 Riley middle"])
+  })
+
+  it("does not sort comment cards by the displayed time label", async () => {
+    const listedFirst = commentWith("listed-first", "riley", "Riley Chen", {
+      title: "Listed first",
+      pullRequestId: 10,
+      threadId: 1,
+      comment: {
+        authorId: "riley",
+        authorName: "Riley Chen",
+        initials: "RC",
+        publishedAt: "Jul 15, 2026, 3:30 PM CDT",
+        text: "Please keep returnUrl.",
+        snippet: "Please keep returnUrl.",
+      },
+    })
+    const listedSecond = commentWith("listed-second", "pat", "Pat Lee", {
+      title: "Listed second",
+      pullRequestId: 4,
+      threadId: 2,
+      comment: {
+        authorId: "pat",
+        authorName: "Pat Lee",
+        initials: "PL",
+        publishedAt: "Dec 1, 2026, 12:00 PM CST",
+        text: "Second.",
+        snippet: "Second.",
+      },
+    })
+    render(() => BoardPage(loaders({ ...payload, unanswered: [listedFirst, listedSecond] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect(panelTitles()).toEqual(["Listed first", "Listed second"])
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect(panelSectionHeadings()).toEqual(["Riley Chen", "Pat Lee"])
+  })
+
+  it("keeps the wider comment list oldest-first when Include all active comments is checked", async () => {
+    const older = commentWith("older-answered", "pat", "Pat Lee", {
+      title: "Older answered",
+      pullRequestId: 40,
+      threadId: 2,
+    })
+    const newer = commentWith("newer-waiting", "riley", "Riley Chen", {
+      title: "Newer waiting",
+      pullRequestId: 10,
+      threadId: 1,
+    })
+    render(() =>
+      BoardPage(
+        loaders({
+          ...payload,
+          unanswered: [newer],
+          activeCommentsOnMyPrs: [older, newer],
+        }),
+      ),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    expect(panelTitles()).toEqual(["Newer waiting"])
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all active comments" }))
+    expect(panelTitles()).toEqual(["Older answered", "Newer waiting"])
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect(panelSectionHeadings()).toEqual(["Pat Lee", "Riley Chen"])
+    expect(sectionCardTitles("Pat Lee")).toEqual(["Older answered"])
+  })
+
+  it("walks reply sections from the oldest card, including nested pull-request sections", async () => {
+    render(() => BoardPage(loaders({ ...payload, replies: [patOld, rileyMiddle, patYoung] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Replies to my reviews" }))
+    expect(panelTitles()).toEqual(["Pat older", "Riley middle", "Pat younger"])
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect(panelSectionHeadings()).toEqual(["Pat Lee", "Riley Chen"])
+    expect(sectionCardTitles("Pat Lee")).toEqual(["Pat older", "Pat younger"])
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by pull request" }))
+    expect(panelSectionHeadings()).toEqual(["Pat Lee", "Riley Chen"])
+    expect(innerSectionHeadings("Pat Lee")).toEqual(["PR 40 Pat older", "PR 5 Pat younger"])
+    expect(innerSectionHeadings("Riley Chen")).toEqual(["PR 1 Riley middle"])
+  })
+
+  it("walks approved author sections from the oldest card and keeps Only mine in that relative order", async () => {
+    const patOlder = {
+      ...teammateApprovedCard,
+      key: "pat-older",
+      pullRequestId: 40,
+      title: "Pat older",
+      createdAt: "2026-07-01T12:00:00Z",
+    }
+    const mineOlder = { ...approvedCard, key: "mine-older", pullRequestId: 30, title: "Mine older", createdAt: "2026-07-02T12:00:00Z" }
+    const patYounger = {
+      ...teammateApprovedCard,
+      key: "pat-younger",
+      pullRequestId: 5,
+      title: "Pat younger",
+      createdAt: "2026-07-03T12:00:00Z",
+    }
+    const mineYounger = {
+      ...approvedCard,
+      key: "mine-younger",
+      pullRequestId: 4,
+      title: "Mine younger",
+      createdAt: "2026-07-04T12:00:00Z",
+    }
+    const riley = {
+      ...approvedCard,
+      key: "riley-approved",
+      pullRequestId: 1,
+      title: "Riley youngest",
+      creatorId: "user-riley",
+      creatorName: "Riley Chen",
+      createdByCurrentUser: false,
+      createdAt: "2026-07-05T12:00:00Z",
+    }
+    render(() => BoardPage(loaders({ ...payload, approved: [patOlder, mineOlder, patYounger, mineYounger, riley] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect(panelSectionHeadings()).toEqual(["Pat Lee", "Casey Nguyen", "Riley Chen"])
+    expect(sectionCardTitles("Pat Lee")).toEqual(["Pat older", "Pat younger"])
+    expect(sectionCardTitles("Casey Nguyen")).toEqual(["Mine older", "Mine younger"])
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    expect(panelTitles()).toEqual(["Mine older", "Mine younger"])
+  })
+
+  it("does not sort Approved PRs on the page", async () => {
+    const younger = { ...approvedCard, key: "young-approved", pullRequestId: 4, title: "Younger approved", createdAt: "2026-08-01T12:00:00Z" }
+    const older = {
+      ...teammateApprovedCard,
+      key: "old-approved",
+      pullRequestId: 50,
+      title: "Older approved",
+      createdAt: "2026-06-01T12:00:00Z",
+    }
+    render(() => BoardPage(loaders({ ...payload, approved: [younger, older] })))
+    await waitIdle()
+    expect(panelTitles()).toEqual(["Younger approved", "Older approved"])
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    expect(panelTitles()).toEqual(["Younger approved"])
+  })
+
+  it("sorts Open PRs by authored date and walks author sections in that order", async () => {
+    const riley = {
+      ...teamCard,
+      key: "riley-open",
+      pullRequestId: 1,
+      title: "Riley middle",
+      creatorId: "user-riley",
+      creatorName: "Riley Chen",
+      createdAt: "2026-07-02T12:00:00Z",
+      author: { name: "Riley Chen", initials: "RC" },
+    }
+    const patYounger = {
+      ...teamCard,
+      key: "pat-young-open",
+      pullRequestId: 5,
+      title: "Pat younger",
+      createdAt: "2026-07-03T12:00:00Z",
+    }
+    const patOlder = {
+      ...teamCard,
+      key: "pat-old-open",
+      pullRequestId: 40,
+      title: "Pat older",
+      createdAt: "2026-07-01T12:00:00Z",
+    }
+    render(() => BoardPage(loaders({ ...payload, team: [riley, patYounger, patOlder] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(panelTitles()).toEqual(["Pat older", "Riley middle", "Pat younger"])
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    expect(panelSectionHeadings()).toEqual(["Pat Lee", "Riley Chen"])
+    expect(sectionCardTitles("Pat Lee")).toEqual(["Pat older", "Pat younger"])
+  })
+
+  it("keeps Only mine on Open PRs in authored-date order", async () => {
+    const mineYounger = {
+      ...mineOpenCard,
+      key: "mine-young-open",
+      pullRequestId: 5,
+      title: "Mine younger",
+      createdAt: "2026-07-03T12:00:00Z",
+    }
+    const teammate = { ...teamCard, title: "Teammate middle", pullRequestId: 1, createdAt: "2026-07-02T12:00:00Z" }
+    const mineOlder = {
+      ...mineOpenCard,
+      key: "mine-old-open",
+      pullRequestId: 40,
+      title: "Mine older",
+      createdAt: "2026-07-01T12:00:00Z",
+    }
+    render(() => BoardPage(loaders({ ...payload, team: [mineYounger, teammate, mineOlder] })))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(panelTitles()).toEqual(["Mine older", "Teammate middle", "Mine younger"])
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only mine" }))
+    expect(panelTitles()).toEqual(["Mine older", "Mine younger"])
+  })
+
+  it("puts a younger tagged card below an older team card", async () => {
+    const olderTeam = { ...teamCard, pullRequestId: 40, title: "Older team", createdAt: "2026-07-01T12:00:00Z", key: "older-team" }
+    const youngerTagged = {
+      ...taggedCard,
+      pullRequestId: 5,
+      title: "Younger tagged",
+      createdAt: "2026-07-04T12:00:00Z",
+      key: "younger-tagged",
+    }
+    render(() =>
+      BoardPage({
+        loadPullRequests: async (_scope, includeTagged) =>
+          phaseOne({
+            ...payload,
+            team: [olderTeam],
+            tagged: includeTagged ? [youngerTagged] : [],
+          }),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
+    await waitFor(() => expect(screen.getByText("Younger tagged")).toBeTruthy())
+    expect(panelTitles()).toEqual(["Older team", "Younger tagged"])
+  })
+
+  it("breaks equal Open PRs authored dates by lower pull request id across team and tagged cards", async () => {
+    const sameDay = "2026-07-01T12:00:00Z"
+    const teamTie = { ...teamCard, pullRequestId: 30, title: "Team tie", createdAt: sameDay, key: "team-tie" }
+    const taggedTie = { ...taggedCard, pullRequestId: 10, title: "Tagged tie", createdAt: sameDay, key: "tagged-tie" }
+    render(() =>
+      BoardPage({
+        loadPullRequests: async (_scope, includeTagged) =>
+          phaseOne({
+            ...payload,
+            team: [teamTie],
+            tagged: includeTagged ? [taggedTie] : [],
+          }),
+        loadThreads: async () => phaseTwo(payload),
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all PRs I am tagged in" }))
+    await waitFor(() => expect(screen.getByText("Tagged tie")).toBeTruthy())
+    expect(panelTitles()).toEqual(["Tagged tie", "Team tie"])
+  })
+
+  it("does not reshuffle comments when a reply lands on the middle card", async () => {
+    const early = commentWith("early", "pat", "Pat Lee", { title: "Early note", pullRequestId: 40, threadId: 2 })
+    const middle = commentWith("middle", "riley", "Riley Chen", { title: "Middle note", pullRequestId: 10, threadId: 8 })
+    const late = commentWith("late", "sam", "Sam Ortiz", { title: "Late note", pullRequestId: 4, threadId: 1 })
+    const cards = [early, middle, late]
+    const reply = vi.fn(async () => ok(postedReply("Landed.")))
+    render(() =>
+      BoardPage({
+        ...loaders({ ...payload, unanswered: cards, activeCommentsOnMyPrs: cards }),
+        replyToThread: reply,
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include all active comments" }))
+    openPanelCard("Middle note")
+    fireEvent.input(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Landed." } })
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    await waitFor(() => expect(panelTitles()).toEqual(["Early note", "Middle note", "Late note"]))
+    const middleArticle = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) article.card')].find((node) =>
+      node.textContent?.includes("Middle note"),
+    )
+    expect(middleArticle?.textContent).toContain("Landed.")
+    expect(middleArticle?.textContent).toContain("Casey Nguyen")
+  })
+
+  it("keeps the remaining comment cards in place when a reply drops the middle card", async () => {
+    const early = commentWith("early-drop", "pat", "Pat Lee", { title: "Early stays", pullRequestId: 40, threadId: 2 })
+    const middle = commentWith("middle-drop", "riley", "Riley Chen", {
+      title: "Middle drops",
+      pullRequestId: 10,
+      threadId: 8,
+    })
+    const late = commentWith("late-drop", "sam", "Sam Ortiz", { title: "Late stays", pullRequestId: 4, threadId: 1 })
+    const reply = vi.fn(async () => ok(postedReply("Landed.")))
+    render(() => BoardPage({ ...loaders({ ...payload, unanswered: [early, middle, late] }), replyToThread: reply }))
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    openPanelCard("Middle drops")
+    fireEvent.input(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Landed." } })
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    await waitFor(() => expect(panelTitles()).toEqual(["Early stays", "Late stays"]))
+  })
+
+  it("does not reshuffle replies when the middle card is answered", async () => {
+    const early = commentWith("reply-early", "pat", "Pat Lee", { title: "Early reply", pullRequestId: 40, threadId: 2 })
+    const middle = commentWith("reply-middle", "riley", "Riley Chen", {
+      title: "Middle reply",
+      pullRequestId: 10,
+      threadId: 8,
+    })
+    const late = commentWith("reply-late", "sam", "Sam Ortiz", { title: "Late reply", pullRequestId: 4, threadId: 1 })
+    const reply = vi.fn(async () => ok(postedReply("Thanks.")))
+    render(() =>
+      BoardPage({
+        ...loaders({ ...payload, replies: [early, middle, late] }),
+        replyToThread: reply,
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Replies to my reviews" }))
+    openPanelCard("Middle reply")
+    fireEvent.input(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Thanks." } })
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    await waitFor(() => expect(panelTitles()).toEqual(["Early reply", "Middle reply", "Late reply"]))
+    const middleArticle = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) article.card')].find((node) =>
+      node.textContent?.includes("Middle reply"),
+    )
+    expect(middleArticle?.textContent).toContain("Riley Chen")
+    expect(middleArticle?.textContent).not.toContain("Thanks.")
+  })
+
+  it("keeps the remaining cards in place when the middle comment or reply is resolved", async () => {
+    const early = commentWith("resolve-early", "pat", "Pat Lee", { title: "Early remains", pullRequestId: 40, threadId: 2 })
+    const middle = commentWith("resolve-middle", "riley", "Riley Chen", {
+      title: "Middle resolves",
+      pullRequestId: 10,
+      threadId: 8,
+    })
+    const late = commentWith("resolve-late", "sam", "Sam Ortiz", { title: "Late remains", pullRequestId: 4, threadId: 1 })
+    const cards = [early, middle, late]
+    const replyCards = cards.map((card) => ({ ...card, key: `reply-${card.key}` }))
+    const resolve = vi.fn(async () => ok(true as const))
+    render(() =>
+      BoardPage({
+        ...loaders({ ...payload, unanswered: cards, replies: replyCards }),
+        resolveThread: resolve,
+      }),
+    )
+    await waitIdle()
+    fireEvent.click(screen.getByRole("tab", { name: "Comments on my PRs" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Group by author" }))
+    openPanelCard("Middle resolves")
+    fireEvent.click(await screen.findByRole("button", { name: "Resolve" }))
+    await waitFor(() => expect(panelTitles()).toEqual(["Early remains", "Late remains"]))
+    expect(panelSectionHeadings()).toEqual(["Pat Lee", "Sam Ortiz"])
+    fireEvent.click(screen.getByRole("tab", { name: "Replies to my reviews" }))
+    expect(panelTitles()).toEqual(["Early remains", "Middle resolves", "Late remains"])
+    openPanelCard("Middle resolves")
+    fireEvent.click(await screen.findByRole("button", { name: "Resolve" }))
+    await waitFor(() => expect(panelTitles()).toEqual(["Early remains", "Late remains"]))
+  })
+
+  it("does not render a pull request createdAt", async () => {
+    const approved = {
+      ...approvedCard,
+      title: "Dated approved",
+      createdAt: "2026-04-04T04:04:04Z",
+    }
+    const open = {
+      ...teamCard,
+      title: "Dated open",
+      createdAt: "2026-05-05T05:05:05Z",
+    }
+    render(() => BoardPage(loaders({ ...payload, approved: [approved], team: [open] })))
+    await waitIdle()
+    expect(document.body.textContent?.includes("2026-04-04T04:04:04Z")).toBe(false)
+    expect(document.querySelector("time")).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "Open PRs" }))
+    expect(screen.getByText("Dated open")).toBeTruthy()
+    expect(document.body.textContent?.includes("2026-05-05T05:05:05Z")).toBe(false)
+    expect(document.querySelector("time")).toBeNull()
+  })
+})

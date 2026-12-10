@@ -477,12 +477,129 @@ describe("loadBoard", () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.value.unanswered.map((card) => card.threadId)).toEqual([12])
-    expect(result.value.activeCommentsOnMyPrs.map((card) => card.threadId)).toEqual([13, 12])
-    expect(result.value.activeCommentsOnMyPrs[0]?.comment.text).toBe("Done.")
+    expect(result.value.activeCommentsOnMyPrs.map((card) => card.threadId)).toEqual([12, 13])
+    expect(result.value.activeCommentsOnMyPrs[1]?.comment.text).toBe("Done.")
     expect(result.value.unanswered[0]?.conversation).toHaveLength(1)
-    expect(result.value.activeCommentsOnMyPrs[0]?.conversation.map((entry) => entry.text)).toEqual([
+    expect(result.value.activeCommentsOnMyPrs[1]?.conversation.map((entry) => entry.text)).toEqual([
       "Please fix this.",
       "Done.",
     ])
+  })
+
+  it("keeps authored dates through the card proxy and returns oldest-first lists", async () => {
+    const older = pullRequest({
+      id: 50,
+      createdAt: "2026-06-01T12:00:00Z",
+      threads: [],
+      reviewers: requiredApproved,
+    })
+    const younger = pullRequest({
+      id: 10,
+      createdAt: "2026-08-01T12:00:00Z",
+      creatorId: teammate,
+      creatorName: "Pat Lee",
+      creatorImageUrl: "https://example.test/pat.png",
+      threads: [],
+      reviewers: requiredApproved,
+    })
+    const tagged = pullRequest({
+      id: 40,
+      createdAt: "2026-07-01T12:00:00Z",
+      creatorId: "user-outside",
+      creatorName: "Riley Chen",
+      creatorImageUrl: "https://example.test/riley.png",
+      threads: [],
+      reviewers: [{ id: me, vote: 0, isRequired: false, hasDeclined: false }],
+    })
+    const reader: AdoReader = {
+      async readPullRequests() {
+        return {
+          ok: true,
+          value: {
+            userId: me,
+            pullRequests: [younger, tagged, older],
+            failedProjects: [],
+            teammateIds: [teammate],
+          },
+        }
+      },
+      async readThreads() {
+        return {
+          ok: true,
+          value: {
+            userId: me,
+            failedProjects: [],
+            teammateIds: [teammate],
+            pullRequests: [
+              {
+                ...older,
+                threads: [
+                  {
+                    id: 8,
+                    status: "active",
+                    comments: [
+                      {
+                        id: 1,
+                        authorId: "user-other",
+                        authorName: "Riley Chen",
+                        publishedAt: "2026-07-20T12:00:00Z",
+                        text: "later note",
+                      },
+                    ],
+                  },
+                  {
+                    id: 3,
+                    status: "active",
+                    comments: [
+                      {
+                        id: 1,
+                        authorId: "user-other",
+                        authorName: "Riley Chen",
+                        publishedAt: "2026-07-02T12:00:00Z",
+                        text: "earlier note",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        }
+      },
+      async readBoard() {
+        return { ok: false, message: "unused" }
+      },
+      async loadCode() {
+        return { ok: true, value: { comments: [], codeFailed: false } }
+      },
+      async replyToThread() {
+        return { ok: false, message: "unused" }
+      },
+      async resolveThread() {
+        return { ok: false, message: "unused" }
+      },
+    }
+    const first = await loadPullRequests(reader, "full", true)
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.team.map((card) => card.pullRequestId)).toEqual([50, 10])
+    expect(first.value.team.map((card) => card.createdAt)).toEqual(["2026-06-01T12:00:00Z", "2026-08-01T12:00:00Z"])
+    expect(first.value.team[0]?.author?.imageUrl?.startsWith("/api/avatar?url=")).toBe(true)
+    expect(first.value.tagged.map((card) => card.pullRequestId)).toEqual([40])
+    expect(first.value.tagged[0]?.createdAt).toBe("2026-07-01T12:00:00Z")
+    expect(first.value.approved.map((card) => card.pullRequestId)).toEqual([50, 10])
+    expect(first.value.approved.map((card) => card.createdAt)).toEqual([
+      "2026-06-01T12:00:00Z",
+      "2026-08-01T12:00:00Z",
+    ])
+    const second = await loadThreads(reader, {
+      userId: first.value.userId,
+      pullRequests: first.value.pullRequests,
+      failedProjects: first.value.failedProjects,
+    })
+    expect(second.ok).toBe(true)
+    if (!second.ok) return
+    expect(second.value.unanswered.map((card) => card.threadId)).toEqual([3, 8])
+    expect(second.value.unanswered.map((card) => card.comment.text)).toEqual(["earlier note", "later note"])
   })
 })

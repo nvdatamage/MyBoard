@@ -49,8 +49,12 @@ function proxyCard(card: CommentCard): CommentCard {
 }
 
 function proxyPullRequestCard(card: PullRequestCard): PullRequestCard {
-  if (!card.author) return card
-  return { ...card, author: { ...card.author, imageUrl: avatarSrc(card.author.imageUrl) } }
+  if (!card.author) return { ...card, createdAt: card.createdAt }
+  return {
+    ...card,
+    createdAt: card.createdAt,
+    author: { ...card.author, imageUrl: avatarSrc(card.author.imageUrl) },
+  }
 }
 
 function proxyTabs(tabs: BoardTabs): BoardTabs {

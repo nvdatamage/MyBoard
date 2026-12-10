@@ -8,6 +8,7 @@ import {
   applyReply,
   dropResolved,
   emptyTabMessage,
+  orderPullRequestsByAge,
   type CodeContextInput,
   type CodeContextValue,
   type CodeWindow,
@@ -462,7 +463,7 @@ export function BoardPage(props: BoardPageProps): JSX.Element {
   function openCards(): PullRequestCardModel[] {
     const team = lists().team ?? []
     const tagged = openTagged() && !openOnlyMine() ? (lists().tagged ?? []) : []
-    const cards = tagged.length > 0 ? [...team, ...tagged] : team
+    const cards = orderPullRequestsByAge(tagged.length > 0 ? [...team, ...tagged] : team)
     return openOnlyMine() ? cards.filter((card) => card.createdByCurrentUser) : cards
   }
 

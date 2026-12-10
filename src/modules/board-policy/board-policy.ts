@@ -159,6 +159,7 @@ export type PullRequestCard = {
   adoUrl: string
   creatorId: string
   creatorName: string
+  createdAt: string
   createdByCurrentUser?: boolean
   hasMergeConflicts: boolean
   author?: {
@@ -450,6 +451,7 @@ function pullRequestCard(pr: PullRequest): PullRequestCard {
     adoUrl: pullRequestUrl(pr.organization, pr.project, pr.repository, pr.id),
     creatorId: pr.creatorId,
     creatorName: pr.creatorName,
+    createdAt: pr.createdAt,
     hasMergeConflicts: pr.hasMergeConflicts,
   }
 }
@@ -477,6 +479,29 @@ function commentCard(pr: PullRequest, thread: PullRequestThread, shown: HumanCom
   }
 }
 
+type AgeRank = {
+  at: string
+  pullRequestId: number
+  threadId?: number
+}
+
+function compareAge(a: AgeRank, b: AgeRank): number {
+  if (a.at === "" && b.at === "" && a.threadId === undefined && b.threadId === undefined) return 0
+  const byTime = a.at.localeCompare(b.at)
+  if (byTime !== 0) return byTime
+  if (a.pullRequestId !== b.pullRequestId) return a.pullRequestId - b.pullRequestId
+  return (a.threadId ?? 0) - (b.threadId ?? 0)
+}
+
+export function orderPullRequestsByAge(cards: PullRequestCard[]): PullRequestCard[] {
+  return [...cards].sort((a, b) =>
+    compareAge(
+      { at: a.createdAt, pullRequestId: a.pullRequestId },
+      { at: b.createdAt, pullRequestId: b.pullRequestId },
+    ),
+  )
+}
+
 function latestHuman(comments: HumanComment[]): HumanComment | undefined {
   return comments[comments.length - 1]
 }
@@ -489,7 +514,7 @@ function latestOther(comments: HumanComment[], userId: string): HumanComment | u
 }
 
 function ownOpenCommentCards(pullRequests: PullRequest[], userId: string, includeUserLast: boolean): CommentCard[] {
-  const ranked: { at: string; card: CommentCard }[] = []
+  const ranked: (AgeRank & { card: CommentCard })[] = []
   for (const pr of pullRequests) {
     if (!isOpen(pr) || pr.creatorId !== userId) continue
     for (const thread of pr.threads) {
@@ -501,10 +526,15 @@ function ownOpenCommentCards(pullRequests: PullRequest[], userId: string, includ
       if (!includeUserLast && latest.authorId === userId) continue
       const shown = includeUserLast ? latest : latestOther(humans, userId)
       if (!shown) continue
-      ranked.push({ at: shown.publishedAt, card: commentCard(pr, thread, shown, humans) })
+      ranked.push({
+        at: shown.publishedAt,
+        pullRequestId: pr.id,
+        threadId: thread.id,
+        card: commentCard(pr, thread, shown, humans),
+      })
     }
   }
-  return ranked.sort((a, b) => b.at.localeCompare(a.at)).map((item) => item.card)
+  return ranked.sort(compareAge).map((item) => item.card)
 }
 
 export function unansweredComments(pullRequests: PullRequest[], userId: string): CommentCard[] {
@@ -554,16 +584,17 @@ export function approvedPullRequests(
   teammateIds: readonly string[] = [],
 ): PullRequestCard[] {
   const creators = new Set([userId, ...teammateIds])
-  const ranked: { at: string; card: PullRequestCard }[] = []
+  const ranked: (AgeRank & { card: PullRequestCard })[] = []
   for (const pr of pullRequests) {
     if (!isOpen(pr) || !creators.has(pr.creatorId)) continue
     if (!isApproved(pr)) continue
     ranked.push({
       at: pr.createdAt,
+      pullRequestId: pr.id,
       card: { ...pullRequestCard(pr), createdByCurrentUser: pr.creatorId === userId },
     })
   }
-  return ranked.sort((a, b) => b.at.localeCompare(a.at)).map((item) => item.card)
+  return ranked.sort(compareAge).map((item) => item.card)
 }
 
 export function filterOnlyMine(cards: PullRequestCard[]): PullRequestCard[] {
@@ -602,7 +633,7 @@ export function teamPullRequests(
     if (!isOpen(pr) || !creators.has(pr.creatorId)) continue
     cards.push(openCard(pr, userId))
   }
-  return cards.sort((a, b) => b.pullRequestId - a.pullRequestId)
+  return orderPullRequestsByAge(cards)
 }
 
 export function taggedPullRequests(
@@ -617,7 +648,7 @@ export function taggedPullRequests(
     if (!isDirectReviewer(pr, userId)) continue
     cards.push(openCard(pr, userId))
   }
-  return cards.sort((a, b) => b.pullRequestId - a.pullRequestId)
+  return orderPullRequestsByAge(cards)
 }
 
 export function openPullRequests(
@@ -631,12 +662,13 @@ export function openPullRequests(
     options.includeTagged && !options.onlyMine
       ? [...team, ...taggedPullRequests(pullRequests, userId, teammateIds)]
       : team
-  if (options.onlyMine) return filterOnlyMine(cards)
-  return cards
+  const ordered = orderPullRequestsByAge(cards)
+  if (options.onlyMine) return filterOnlyMine(ordered)
+  return ordered
 }
 
 export function commentReplies(pullRequests: PullRequest[], userId: string): CommentCard[] {
-  const ranked: { at: string; card: CommentCard }[] = []
+  const ranked: (AgeRank & { card: CommentCard })[] = []
   for (const pr of pullRequests) {
     if (!isOpen(pr) || pr.creatorId === userId) continue
     for (const thread of pr.threads) {
@@ -647,10 +679,15 @@ export function commentReplies(pullRequests: PullRequest[], userId: string): Com
       if (!humans.slice(userIndex + 1).some((comment) => comment.authorId !== userId)) continue
       const shown = latestOther(humans, userId)
       if (!shown) continue
-      ranked.push({ at: shown.publishedAt, card: commentCard(pr, thread, shown, humans.slice(userIndex)) })
+      ranked.push({
+        at: shown.publishedAt,
+        pullRequestId: pr.id,
+        threadId: thread.id,
+        card: commentCard(pr, thread, shown, humans.slice(userIndex)),
+      })
     }
   }
-  return ranked.sort((a, b) => b.at.localeCompare(a.at)).map((item) => item.card)
+  return ranked.sort(compareAge).map((item) => item.card)
 }
 
 export function buildBoard(

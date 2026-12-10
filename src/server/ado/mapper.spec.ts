@@ -103,6 +103,39 @@ describe("mapper", () => {
     expect(mapped.description).toBe("## Summary\n\nShips the fix")
   })
 
+  it("keeps Azure DevOps creationDate as the pull request authored date", () => {
+    const dated: AdoPullRequest = {
+      pullRequestId: 9,
+      title: "Title",
+      creationDate: "2026-03-04T05:06:07Z",
+      createdBy: { id: "me" },
+      repository: { id: "repo", name: "api", project: { name: "Platform" } },
+    }
+    const mapped = mapPullRequest({
+      pullRequest: dated,
+      project: "Platform",
+      organization: "example",
+      threads: [],
+      workItems: [],
+    })
+    expect(mapped.createdAt).toBe("2026-03-04T05:06:07Z")
+    const omitted: AdoPullRequest = {
+      pullRequestId: 9,
+      title: "Title",
+      createdBy: { id: "me" },
+      repository: { id: "repo", name: "api", project: { name: "Platform" } },
+    }
+    expect(
+      mapPullRequest({
+        pullRequest: omitted,
+        project: "Platform",
+        organization: "example",
+        threads: [],
+        workItems: [],
+      }).createdAt,
+    ).toBe("")
+  })
+
   it("sets hasMergeConflicts only for mergeStatus conflicts or 2", () => {
     const base: AdoPullRequest = {
       pullRequestId: 9,

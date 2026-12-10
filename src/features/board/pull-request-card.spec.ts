@@ -16,6 +16,7 @@ const card: PullRequestCardModel = {
   adoUrl: "https://dev.azure.com/example/Platform/_git/api/pullrequest/1915",
   creatorId: "user-other",
   creatorName: "",
+  createdAt: "2026-07-01T12:00:00Z",
   hasMergeConflicts: false,
 }
 
@@ -38,6 +39,8 @@ describe("pull request card", () => {
     expect(screen.getByText("Platform")).toBeTruthy()
     expect(screen.getByText("api")).toBeTruthy()
     expect(screen.getByText("Bug 1042")).toBeTruthy()
+    expect(document.querySelector("time")).toBeNull()
+    expect(document.body.textContent?.includes(card.createdAt)).toBe(false)
     expect(screen.getByText("Login redirect drops the return URL")).toBeTruthy()
     expect(screen.getByText("Draft")).toBeTruthy()
     expect(screen.queryByText("Riley Chen")).toBeNull()

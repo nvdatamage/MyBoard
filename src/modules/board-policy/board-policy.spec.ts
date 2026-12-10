@@ -12,7 +12,9 @@ import {
   filterOnlyMine,
   formatCentralTime,
   openPullRequests,
+  orderPullRequestsByAge,
   snippet,
+  taggedPullRequests,
   teamPullRequests,
   unansweredComments,
   type DisplayComment,
@@ -248,7 +250,7 @@ describe("unanswered comments", () => {
       ],
       me,
     )
-    expect(ids(cards)).toEqual([2, 1])
+    expect(ids(cards)).toEqual([1, 2])
   })
 
   it("keeps the full human thread and pastes only the latest other comment", () => {
@@ -330,8 +332,8 @@ describe("active comments on my PRs", () => {
       ],
       me,
     )
-    expect(ids(cards)).toEqual([2, 1])
-    expect(cards[1]?.comment.text).toBe("old reply")
+    expect(ids(cards)).toEqual([1, 2])
+    expect(cards[0]?.comment.text).toBe("old reply")
   })
 })
 
@@ -416,6 +418,75 @@ describe("reply and resolve on loaded cards", () => {
     expect(dropResolved(own, own[0]!.key)).toEqual([])
     expect(dropResolved(unanswered, unanswered[0]!.key)).toEqual([])
     expect(dropResolved(replies, replies[0]!.key)).toEqual([])
+  })
+
+  it("leaves neighboring cards in place when a reply updates the middle card", () => {
+    const cards = activeCommentsOnMyPrs(
+      [
+        pr({
+          id: 1,
+          threads: [
+            thread({
+              id: 1,
+              comments: [comment({ authorId: other, text: "early", publishedAt: "2026-07-01T12:00:00Z" })],
+            }),
+          ],
+        }),
+        pr({
+          id: 2,
+          threads: [
+            thread({
+              id: 2,
+              comments: [comment({ authorId: other, text: "middle", publishedAt: "2026-07-02T12:00:00Z" })],
+            }),
+          ],
+        }),
+        pr({
+          id: 3,
+          threads: [
+            thread({
+              id: 3,
+              comments: [comment({ authorId: other, text: "late", publishedAt: "2026-07-03T12:00:00Z" })],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(cards.map((card) => card.comment.text)).toEqual(["early", "middle", "late"])
+    const next = applyReply(cards, cards[1]!.key, added("Landed."), me, "active")
+    expect(next.map((card) => card.key)).toEqual(cards.map((card) => card.key))
+    expect(next.map((card) => card.comment.text)).toEqual(["early", "Landed.", "late"])
+    expect(applyReply(cards, cards[1]!.key, added("Landed."), me, "unanswered").map((card) => card.comment.text)).toEqual([
+      "early",
+      "late",
+    ])
+  })
+
+  it("leaves neighboring cards in place when the middle thread is resolved", () => {
+    const cards = unansweredComments(
+      [
+        pr({
+          threads: [
+            thread({
+              id: 1,
+              comments: [comment({ authorId: other, text: "early", publishedAt: "2026-07-01T12:00:00Z" })],
+            }),
+            thread({
+              id: 3,
+              comments: [comment({ authorId: other, text: "late", publishedAt: "2026-07-03T12:00:00Z" })],
+            }),
+            thread({
+              id: 2,
+              comments: [comment({ authorId: other, text: "middle", publishedAt: "2026-07-02T12:00:00Z" })],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(cards.map((card) => card.comment.text)).toEqual(["early", "middle", "late"])
+    expect(dropResolved(cards, cards[1]!.key).map((card) => card.comment.text)).toEqual(["early", "late"])
   })
 })
 
@@ -533,7 +604,8 @@ describe("approved pull requests", () => {
       ],
       me,
     )
-    expect(cards.map((card) => card.pullRequestId)).toEqual([2, 1])
+    expect(cards.map((card) => card.pullRequestId)).toEqual([1, 2])
+    expect(cards.map((card) => card.createdAt)).toEqual(["2026-07-01T12:00:00Z", "2026-07-02T12:00:00Z"])
   })
 
   it("does not put a creator on an Approved PRs card", () => {
@@ -651,13 +723,13 @@ describe("team pull requests", () => {
     ).toHaveLength(0)
   })
 
-  it("sorts by pull request id descending", () => {
+  it("orders equal authored dates by lower pull request id", () => {
     const cards = teamPullRequests(
       [pr({ id: 10, creatorId: me }), pr({ id: 30, creatorId: teammate }), pr({ id: 20, creatorId: me })],
       me,
       [teammate],
     )
-    expect(cards.map((card) => card.pullRequestId)).toEqual([30, 20, 10])
+    expect(cards.map((card) => card.pullRequestId)).toEqual([10, 20, 30])
   })
 })
 
@@ -720,6 +792,457 @@ describe("tagged open pull requests", () => {
       { includeTagged: true, onlyMine: true },
     )
     expect(cards.map((card) => card.pullRequestId)).toEqual([1])
+  })
+
+  it("places an older tagged pull request above a younger team pull request", () => {
+    const cards = openPullRequests(
+      [
+        pr({ id: 30, creatorId: teammate, createdAt: "2026-07-03T12:00:00Z" }),
+        pr({
+          id: 10,
+          creatorId: outsider,
+          createdAt: "2026-07-01T12:00:00Z",
+          reviewers: [reviewer({ id: me, vote: 0 })],
+        }),
+      ],
+      me,
+      [teammate],
+      { includeTagged: true },
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([10, 30])
+  })
+})
+
+describe("age order", () => {
+  const teammate = "user-teammate"
+  const outsider = "user-outside"
+  const requiredApproved = [reviewer({ id: "rev-1", vote: 10, isRequired: true })]
+  const july = "2026-07-15T20:30:00Z"
+  const december = "2026-12-01T18:00:00Z"
+
+  it("orders unanswered cards by the displayed comment when the input is youngest first", () => {
+    const cards = unansweredComments(
+      [
+        pr({
+          id: 10,
+          createdAt: "2026-01-01T00:00:00Z",
+          threads: [
+            thread({
+              id: 2,
+              comments: [comment({ authorId: other, text: "younger", publishedAt: "2026-07-08T12:00:00Z" })],
+            }),
+          ],
+        }),
+        pr({
+          id: 50,
+          createdAt: "2026-08-01T00:00:00Z",
+          threads: [
+            thread({
+              id: 90,
+              comments: [
+                comment({ authorId: other, text: "earlier in the thread", publishedAt: "2026-07-01T12:00:00Z" }),
+                comment({ id: 2, authorId: other, text: "older displayed", publishedAt: "2026-07-03T12:00:00Z" }),
+              ],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(cards.map((card) => card.comment.text)).toEqual(["older displayed", "younger"])
+    expect(cards.map((card) => card.pullRequestId)).toEqual([50, 10])
+  })
+
+  it("breaks equal unanswered publish times by lower pull request id, then lower thread id", () => {
+    const sameTime = "2026-07-04T12:00:00Z"
+    const byPullRequest = unansweredComments(
+      [
+        pr({
+          id: 30,
+          threads: [thread({ id: 1, comments: [comment({ authorId: other, text: "higher pr", publishedAt: sameTime })] })],
+        }),
+        pr({
+          id: 10,
+          threads: [thread({ id: 99, comments: [comment({ authorId: other, text: "lower pr", publishedAt: sameTime })] })],
+        }),
+      ],
+      me,
+    )
+    expect(byPullRequest.map((card) => card.pullRequestId)).toEqual([10, 30])
+    const byThread = unansweredComments(
+      [
+        pr({
+          threads: [
+            thread({ id: 40, comments: [comment({ authorId: other, text: "higher thread", publishedAt: sameTime })] }),
+            thread({ id: 4, comments: [comment({ authorId: other, text: "lower thread", publishedAt: sameTime })] }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(byThread.map((card) => card.threadId)).toEqual([4, 40])
+  })
+
+  it("orders unanswered cards by the raw publish instant, not the Central Time label", () => {
+    withFrozenClock("2026-12-09T18:00:00Z", () => {
+      const cards = unansweredComments(
+        [
+          pr({
+            id: 1,
+            threads: [thread({ id: 1, comments: [comment({ authorId: other, text: "december", publishedAt: december })] })],
+          }),
+          pr({
+            id: 2,
+            threads: [thread({ id: 2, comments: [comment({ authorId: other, text: "july", publishedAt: july })] })],
+          }),
+        ],
+        me,
+      )
+      expect(cards.map((card) => card.comment.text)).toEqual(["july", "december"])
+      const labels = cards.map((card) => card.comment.publishedAt)
+      expect(labels.map((label) => label.slice(0, 3))).toEqual(["Jul", "Dec"])
+      expect([...labels].sort((left, right) => left.localeCompare(right))).toEqual([...labels].reverse())
+    })
+  })
+
+  it("orders the wider comment list by the displayed comment when that is the current user's reply", () => {
+    const cards = activeCommentsOnMyPrs(
+      [
+        pr({
+          id: 10,
+          threads: [
+            thread({
+              id: 2,
+              comments: [comment({ authorId: other, text: "younger other", publishedAt: "2026-07-08T12:00:00Z" })],
+            }),
+          ],
+        }),
+        pr({
+          id: 50,
+          threads: [
+            thread({
+              id: 9,
+              comments: [
+                comment({ authorId: other, text: "old other", publishedAt: "2026-06-01T12:00:00Z" }),
+                comment({ id: 2, authorId: me, text: "older reply", publishedAt: "2026-07-02T12:00:00Z" }),
+              ],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(cards.map((card) => card.comment.text)).toEqual(["older reply", "younger other"])
+    expect(cards.map((card) => card.pullRequestId)).toEqual([50, 10])
+  })
+
+  it("breaks equal wider-list publish times by lower pull request id, then lower thread id", () => {
+    const sameTime = "2026-07-04T12:00:00Z"
+    const cards = activeCommentsOnMyPrs(
+      [
+        pr({
+          id: 30,
+          threads: [
+            thread({
+              id: 1,
+              comments: [
+                comment({ authorId: other, text: "other", publishedAt: "2026-07-01T12:00:00Z" }),
+                comment({ id: 2, authorId: me, text: "higher pr", publishedAt: sameTime }),
+              ],
+            }),
+          ],
+        }),
+        pr({
+          id: 10,
+          threads: [
+            thread({
+              id: 8,
+              comments: [comment({ authorId: other, text: "lower pr later thread", publishedAt: sameTime })],
+            }),
+            thread({
+              id: 3,
+              comments: [comment({ authorId: other, text: "lower pr earlier thread", publishedAt: sameTime })],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(cards.map((card) => card.comment.text)).toEqual([
+      "lower pr earlier thread",
+      "lower pr later thread",
+      "higher pr",
+    ])
+  })
+
+  it("orders replies by the displayed reply when the current user wrote again later", () => {
+    const cards = commentReplies(
+      [
+        pr({
+          id: 10,
+          creatorId: other,
+          threads: [
+            thread({
+              id: 2,
+              comments: [
+                comment({ authorId: me, text: "ask", publishedAt: "2026-07-01T12:00:00Z" }),
+                comment({ id: 2, authorId: other, text: "younger reply", publishedAt: "2026-07-08T12:00:00Z" }),
+              ],
+            }),
+          ],
+        }),
+        pr({
+          id: 50,
+          creatorId: other,
+          threads: [
+            thread({
+              id: 9,
+              comments: [
+                comment({ authorId: me, text: "ask", publishedAt: "2026-07-01T12:00:00Z" }),
+                comment({ id: 2, authorId: other, text: "older reply", publishedAt: "2026-07-03T12:00:00Z" }),
+                comment({ id: 3, authorId: me, text: "thanks later", publishedAt: "2026-07-09T12:00:00Z" }),
+              ],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(cards.map((card) => card.comment.text)).toEqual(["older reply", "younger reply"])
+    expect(cards.map((card) => card.pullRequestId)).toEqual([50, 10])
+  })
+
+  it("breaks equal reply publish times by lower pull request id, then lower thread id", () => {
+    const sameTime = "2026-07-04T12:00:00Z"
+    const cards = commentReplies(
+      [
+        pr({
+          id: 30,
+          creatorId: other,
+          threads: [
+            thread({
+              id: 1,
+              comments: [
+                comment({ authorId: me, text: "ask", publishedAt: "2026-07-01T12:00:00Z" }),
+                comment({ id: 2, authorId: other, text: "higher pr", publishedAt: sameTime }),
+              ],
+            }),
+          ],
+        }),
+        pr({
+          id: 10,
+          creatorId: other,
+          threads: [
+            thread({
+              id: 8,
+              comments: [
+                comment({ authorId: me, text: "ask", publishedAt: "2026-07-01T12:00:00Z" }),
+                comment({ id: 2, authorId: other, text: "lower pr later thread", publishedAt: sameTime }),
+              ],
+            }),
+            thread({
+              id: 3,
+              comments: [
+                comment({ authorId: me, text: "ask", publishedAt: "2026-07-01T12:00:00Z" }),
+                comment({ id: 2, authorId: other, text: "lower pr earlier thread", publishedAt: sameTime }),
+              ],
+            }),
+          ],
+        }),
+      ],
+      me,
+    )
+    expect(cards.map((card) => card.comment.text)).toEqual([
+      "lower pr earlier thread",
+      "lower pr later thread",
+      "higher pr",
+    ])
+  })
+
+  it("orders approved pull requests by authored date when the older card has the higher id", () => {
+    const cards = approvedPullRequests(
+      [
+        pr({
+          id: 10,
+          createdAt: "2026-08-01T12:00:00Z",
+          reviewers: requiredApproved,
+          threads: [thread({ comments: [comment({ authorId: other, text: "old comment", publishedAt: "2026-01-01T12:00:00Z" })] })],
+        }),
+        pr({
+          id: 50,
+          createdAt: "2026-06-01T12:00:00Z",
+          reviewers: requiredApproved,
+          threads: [thread({ comments: [comment({ authorId: other, text: "new comment", publishedAt: "2026-09-01T12:00:00Z" })] })],
+        }),
+      ],
+      me,
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([50, 10])
+    expect(cards.map((card) => card.createdAt)).toEqual(["2026-06-01T12:00:00Z", "2026-08-01T12:00:00Z"])
+  })
+
+  it("breaks equal approved authored dates by lower pull request id", () => {
+    const cards = approvedPullRequests(
+      [
+        pr({ id: 30, createdAt: "2026-07-01T12:00:00Z", reviewers: requiredApproved }),
+        pr({ id: 10, createdAt: "2026-07-01T12:00:00Z", reviewers: requiredApproved }),
+      ],
+      me,
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([10, 30])
+  })
+
+  it("keeps relative approved order when Only mine drops a teammate", () => {
+    const cards = approvedPullRequests(
+      [
+        pr({ id: 40, creatorId: me, createdAt: "2026-07-09T12:00:00Z", reviewers: requiredApproved }),
+        pr({ id: 20, creatorId: teammate, createdAt: "2026-07-02T12:00:00Z", reviewers: requiredApproved }),
+        pr({ id: 10, creatorId: me, createdAt: "2026-07-01T12:00:00Z", reviewers: requiredApproved }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([10, 20, 40])
+    expect(filterOnlyMine(cards).map((card) => card.pullRequestId)).toEqual([10, 40])
+    expect(filterOnlyMine([...cards].reverse()).map((card) => card.pullRequestId)).toEqual([40, 10])
+  })
+
+  it("orders team pull requests by authored date when the older card has the higher id", () => {
+    const cards = teamPullRequests(
+      [
+        pr({
+          id: 10,
+          creatorId: me,
+          createdAt: "2026-08-01T12:00:00Z",
+          threads: [thread({ comments: [comment({ authorId: other, text: "old comment", publishedAt: "2026-01-01T12:00:00Z" })] })],
+        }),
+        pr({
+          id: 50,
+          creatorId: teammate,
+          createdAt: "2026-06-01T12:00:00Z",
+          threads: [thread({ comments: [comment({ authorId: other, text: "new comment", publishedAt: "2026-09-01T12:00:00Z" })] })],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([50, 10])
+    expect(buildBoard(
+      [
+        pr({ id: 10, creatorId: me, createdAt: "2026-08-01T12:00:00Z" }),
+        pr({ id: 50, creatorId: teammate, createdAt: "2026-06-01T12:00:00Z" }),
+      ],
+      me,
+      [teammate],
+    ).team.map((card) => card.pullRequestId)).toEqual([50, 10])
+  })
+
+  it("keeps given order when authored dates are empty", () => {
+    const cards = teamPullRequests(
+      [
+        pr({ id: 30, creatorId: teammate, createdAt: "" }),
+        pr({ id: 10, creatorId: me, createdAt: "" }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([30, 10])
+  })
+
+  it("orders tagged pull requests by authored date", () => {
+    const cards = taggedPullRequests(
+      [
+        pr({
+          id: 10,
+          creatorId: outsider,
+          createdAt: "2026-08-01T12:00:00Z",
+          reviewers: [reviewer({ id: me, vote: 0 })],
+        }),
+        pr({
+          id: 50,
+          creatorId: outsider,
+          createdAt: "2026-06-01T12:00:00Z",
+          reviewers: [reviewer({ id: me, vote: 0 })],
+        }),
+      ],
+      me,
+      [teammate],
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([50, 10])
+  })
+
+  it("interleaves team and tagged cards into one authored-date list", () => {
+    const source = [
+      pr({ id: 10, creatorId: me, createdAt: "2026-07-01T12:00:00Z" }),
+      pr({ id: 40, creatorId: teammate, createdAt: "2026-07-09T12:00:00Z" }),
+      pr({
+        id: 25,
+        creatorId: outsider,
+        createdAt: "2026-07-05T12:00:00Z",
+        reviewers: [reviewer({ id: me, vote: 0 })],
+      }),
+    ]
+    const merged = openPullRequests(source, me, [teammate], { includeTagged: true })
+    expect(merged.map((card) => card.pullRequestId)).toEqual([10, 25, 40])
+    const team = teamPullRequests(source, me, [teammate])
+    const tagged = taggedPullRequests(source, me, [teammate])
+    expect(orderPullRequestsByAge([...team, ...tagged]).map((card) => card.pullRequestId)).toEqual([10, 25, 40])
+  })
+
+  it("puts a younger tagged card below an older team card", () => {
+    const cards = openPullRequests(
+      [
+        pr({
+          id: 5,
+          creatorId: outsider,
+          createdAt: "2026-07-04T12:00:00Z",
+          reviewers: [reviewer({ id: me, vote: 0 })],
+        }),
+        pr({ id: 40, creatorId: teammate, createdAt: "2026-07-01T12:00:00Z" }),
+      ],
+      me,
+      [teammate],
+      { includeTagged: true },
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([40, 5])
+  })
+
+  it("breaks equal authored dates across team and tagged cards by lower pull request id", () => {
+    const cards = openPullRequests(
+      [
+        pr({ id: 30, creatorId: teammate, createdAt: "2026-07-01T12:00:00Z" }),
+        pr({
+          id: 10,
+          creatorId: outsider,
+          createdAt: "2026-07-01T12:00:00Z",
+          reviewers: [reviewer({ id: me, vote: 0 })],
+        }),
+      ],
+      me,
+      [teammate],
+      { includeTagged: true },
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([10, 30])
+  })
+
+  it("keeps the current user's open pull requests oldest-first when Only mine drops an older tag", () => {
+    const cards = openPullRequests(
+      [
+        pr({ id: 40, creatorId: me, createdAt: "2026-07-08T12:00:00Z" }),
+        pr({
+          id: 5,
+          creatorId: outsider,
+          createdAt: "2026-07-01T12:00:00Z",
+          reviewers: [reviewer({ id: me, vote: 0 })],
+        }),
+        pr({ id: 12, creatorId: me, createdAt: "2026-07-02T12:00:00Z" }),
+        pr({ id: 20, creatorId: teammate, createdAt: "2026-07-03T12:00:00Z" }),
+      ],
+      me,
+      [teammate],
+      { includeTagged: true, onlyMine: true },
+    )
+    expect(cards.map((card) => card.pullRequestId)).toEqual([12, 40])
   })
 })
 
@@ -1037,7 +1560,7 @@ describe("comment replies", () => {
       ],
       me,
     )
-    expect(ids(cards)).toEqual([2, 1])
+    expect(ids(cards)).toEqual([1, 2])
   })
 })
 
