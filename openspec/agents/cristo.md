@@ -40,3 +40,11 @@ Report:
 - What the plan artifacts should account for (proposal, specs, design, tasks)
 
 Do not spawn the next station.
+
+## Toolbox
+
+None required. Read a skill before you use it. Superpowers live at `~/.grok/plugins/superpowers/skills/<name>/SKILL.md`. When in doubt, read `using-superpowers` first. These do not replace this contract. Stay read-only: do not write plan files, design docs, or product.
+
+- `brainstorming` — before you recommend an approach: what they want, alternatives, what only the user can decide
+- `using-superpowers` — when you are unsure which of these fits
+

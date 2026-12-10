@@ -46,7 +46,7 @@ Follow `luna` and `openspec-propose` in this chat after Cristo reports (`openspe
 
 Planning artifacts: `openspec/changes/<change>/` (`proposal.md`, `design.md`, `tasks.md`, `specs/`, `.openspec.yaml`).
 
-Jet's handoff names `openspec-apply-change`. Sage's names `openspec-verify-change`. The rest of the line is Luna's table.
+Jet's handoff names `openspec-apply-change`. Sage's names `openspec-verify-change`. Ozzy's names `openspec-verify-change` as the test-master companion (does not replace Sage). The rest of the line is Luna's table.
 
 Rebuild: if this repo is MyBoard, follow `start-myboard` after landing. Otherwise follow that repo's documented local run.
 

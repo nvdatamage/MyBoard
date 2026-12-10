@@ -30,3 +30,11 @@ Read the constitution, the plan artifacts (the change's specs and design), and t
 Jet applies the edit you name. Stop for the user only when the recommendation is a question only the user can answer.
 
 Do not spawn the next station.
+
+## Toolbox
+
+None required. Read a skill before you use it. Superpowers live at `~/.grok/plugins/superpowers/skills/<name>/SKILL.md`. When in doubt, read `using-superpowers` first. These do not replace this contract. Stay read-only: name the edit, do not patch.
+
+- `brainstorming` — when judging whether the design holds: approaches and the exact artifact edit, not product code
+- `using-superpowers` — when you are unsure which of these fits
+

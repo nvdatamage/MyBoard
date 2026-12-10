@@ -56,7 +56,7 @@ This checkout is OpenSpec. Run `openspec list --json` from the project root. Sto
 | Propose (Luna) | `openspec-propose` |
 | Jet (apply) | `openspec-apply-change` |
 | Sage (verify) | `openspec-verify-change` |
-| Ozzy (tests) | No OpenSpec skill |
+| Ozzy (tests) | `openspec-verify-change` |
 | Wen (coherence) | No OpenSpec skill |
 | Galadriel (test run) | No OpenSpec skill — run this repo's suite |
 | Revision loop | Jet `review-fix` |
@@ -65,6 +65,12 @@ This checkout is OpenSpec. Run `openspec list --json` from the project root. Sto
 Jet does not commit. Plan artifacts live in `openspec/changes/<slug>/`. Cristo reads those files when they already exist.
 
 A new session is required before a new agent file appears as a spawn type. If a spawn rejects a type, say so and stop. Do not do that station's job in this chat instead.
+
+## Toolbox
+
+None required. Each station's reach-fors live on its agent contract. Yours are on `openspec/agents/luna.md` in this repo, or `~/.grok/agents/luna.md` when installed user-scope. Read a Superpowers skill from `~/.grok/plugins/superpowers/skills/<name>/SKILL.md` before you use it. When in doubt, read `using-superpowers` first. Superpowers do not replace this skill, the station line, or "do not implement in this chat."
+
+Reach for, when they fit: `writing-plans` (plan artifacts stay in `openspec/changes/<slug>/`), `executing-plans` / `subagent-driven-development` (still spawn stations; do not implement here), `using-git-worktrees` (this skill's worktree section still owns create/remove), `dispatching-parallel-agents` (independent threads ready in one turn).
 
 ## Model and effort
 
@@ -188,7 +194,7 @@ Take the threads from the section above. The row is per thread. Other threads ar
 | Sage finds an implementation, test, or suggestion gap | Set `cursor` to `jet`, `detour` to `jet-fix`, and `return_to` to `ozzy`. Jet applies every finding. Review-fix: no OpenSpec skill |
 | Jet reports the review fix, every ledger item has a disposition, and he ran the covering tests | Clear the detour. Set `cursor` to what `return_to` was. After Sage's findings, that is Ozzy on the same path |
 | Jet's review-fix report omits a ledger item, or leaves one unapplied | Keep `cursor` at `jet` and `detour` at `jet-fix`. Spawn Jet again with only the open items. Do not spawn `return_to` |
-| Sage reports zero findings (no critical, warning, or suggestion) | Set `cursor` to `ozzy`. One Ozzy worker, `cwd` the same path. No OpenSpec skill. Skip Jet-fix. A clean Sage is not a skip of Ozzy |
+| Sage reports zero findings (no critical, warning, or suggestion) | Set `cursor` to `ozzy`. One Ozzy worker, `cwd` the same path. Prompt names `openspec-verify-change`. Skip Jet-fix. A clean Sage is not a skip of Ozzy |
 | Ozzy finished with no stop | One Wen worker, `cwd` the same path. No OpenSpec skill |
 | Ozzy stopped (new behavior or spec change) | Treat his report as findings. User-only question: wait. Otherwise Jet review-fix, `return_to` `wen` |
 | Wen passes | One Galadriel worker, `cwd` the same path. No OpenSpec skill (run this repo's suite). Fresh spawn, not `resume_from` |
@@ -205,7 +211,7 @@ Take the threads from the section above. The row is per thread. Other threads ar
 
 A named ask wins. Say which stations you are skipping. "Have Sage verify", "Jet only", and "stop after Ozzy" are stops. Naming `/openspec-verify-change` still spawns Sage. Naming `/openspec-propose` still spawns Cristo before any artifact is written. Skipping a station that has not run is allowed when the user names that skip. Do not skip Ozzy unless the user names that skip. Do not skip Tars after the PR exists unless the user names that skip. Dropping findings already on the ledger is not, unless the user names those items to drop.
 
-Ozzy is the test master after Sage. Always spawn him on that same worktree once Sage is done and the ledger is empty, including a clean Sage with zero findings. His job is to run the existing tests, update them if needed, add many new cases that cover the feature's real requirements, and tweak for Sage's feedback when the handoff names it. He must not invent new product or spec behavior; that is a stop.
+Ozzy is the test master after Sage. Always spawn him on that same worktree once Sage is done and the ledger is empty, including a clean Sage with zero findings. His prompt names `openspec-verify-change` as the test-master companion; he does not replace Sage's report. His job is to run the existing tests, update them if needed, add many new cases that cover the feature's real requirements, and tweak for Sage's feedback when the handoff names it. He must not invent new product or spec behavior; that is a stop.
 
 The findings path, so the cursor is obvious. Thread `add-template-todo` already has a worktree because Jet applied there. He reports the path. Luna spawns Sage with `cwd` set to it and does not copy files into the open checkout. Sage's findings are code. Luna records `return_to: ozzy` and sends Jet back to that path. Jet fixes the findings and runs and updates the tests. Luna then spawns Ozzy on that path. A clean Sage skips Jet-fix and still spawns Ozzy on that path. She does not start over at apply, and she does not land files because Galadriel has not run. Ozzy, Wen, and Galadriel each get the same path. Galadriel green is the end of the process, which is when the files land in the open checkout and she removes that worktree. A second change is a second worktree and can be in Jet's hands while this Sage is still reading.
 
@@ -284,7 +290,7 @@ Each prompt is one target and one worktree path. After a PR create gate is publi
 
 ## Handoff
 
-The spawn prompt is the handoff, not this transcript. Include: the change id, the work item id if there is one, the absolute worktree path, the skill name or "no OpenSpec skill", the mode (`apply` or `review-fix` for Jet), the previous verdict and the file paths, what this station may write, "do not spawn the next station", and "do not remove the worktree". Name the thread so a worker does not pick up a sibling item. For `review-fix`, paste the numbered ledger in full; do not paraphrase it. For Ozzy, tell him to run the existing tests, update them if needed, and add many new cases that cover the feature's real requirements. After a Jet fix, include Jet's test commands, the lines he already changed, and the ledger items he closed. After a clean Sage, say the ledger is empty and he still runs.
+The spawn prompt is the handoff, not this transcript. Include: the change id, the work item id if there is one, the absolute worktree path, the skill name or "no OpenSpec skill", the mode (`apply` or `review-fix` for Jet), the previous verdict and the file paths, what this station may write, "do not spawn the next station", and "do not remove the worktree". Name the thread so a worker does not pick up a sibling item. For `review-fix`, paste the numbered ledger in full; do not paraphrase it. For Ozzy, name `openspec-verify-change`, and tell him to run the existing tests, update them if needed, and add many new cases that cover the feature's real requirements. After a Jet fix, include Jet's test commands, the lines he already changed, and the ledger items he closed. After a clean Sage, say the ledger is empty and he still runs.
 
 Cristo is the exception to the worktree line. His handoff has the checkout path and the request, not a change id. Skill is `openspec-explore`. He may not write.
 

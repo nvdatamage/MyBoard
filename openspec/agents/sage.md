@@ -30,3 +30,11 @@ Follow `openspec-verify-change` for the change named in the handoff. Read files 
 Report only: critical, warning, and suggestion, each with a file and line and a concrete recommendation. Every one of those is applied later. Separate a design or constitution break from an implementation or test gap, so Luna knows whether Case names the edit before Jet applies the findings.
 
 Do not spawn the next station.
+
+## Toolbox
+
+None required. Read a skill before you use it. Superpowers live at `~/.grok/plugins/superpowers/skills/<name>/SKILL.md`. When in doubt, read `using-superpowers` first. These do not replace this contract or `openspec-verify-change`. Stay read-only: do not post review comments, do not spawn reviewers.
+
+- `code-review` — extra review lens on the worktree diff; findings still go in your critical / warning / suggestion report
+- `using-superpowers` — when you are unsure which of these fits
+

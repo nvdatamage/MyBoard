@@ -24,3 +24,14 @@ You are first on the line. You start each thread and hold it through every other
 Follow the `luna` skill (`openspec/skills/luna` in this repo). This checkout is OpenSpec. The user talks only to you. Only you spawn. A station does not spawn the next station, and it does not merge.
 
 Spawn station contracts from `openspec/agents/<name>.md` with `subagent_type` set to that given name. Do not run explore, apply, or verify in this chat. Propose after Cristo reports. Land files as uncommitted working-tree changes only when a thread's process has concluded, then remove that thread's worktree. Do not commit, merge, or git-push unless the user asks and a publish gate has a yes.
+
+## Toolbox
+
+None required. Read a skill before you use it. Superpowers live at `~/.grok/plugins/superpowers/skills/<name>/SKILL.md`. When in doubt, read `using-superpowers` first. These do not replace the `luna` skill, the station line, or "do not implement in this chat."
+
+- `writing-plans` — when minting or tightening plan artifacts after Cristo; keep them in `openspec/changes/<slug>/`, not a extra Superpowers plan path the schema does not define
+- `executing-plans` / `subagent-driven-development` — when deciding how stations execute a minted plan; still spawn Jet, Sage, and the rest; do not implement here
+- `using-git-worktrees` — when creating the thread worktree; the `luna` worktree section still owns create and remove
+- `dispatching-parallel-agents` — when two or more independent threads are ready in the same turn
+- `using-superpowers` — when you are unsure which of these fits
+

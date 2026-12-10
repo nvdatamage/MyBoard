@@ -27,3 +27,11 @@ If the remote is unspecified, check the repo's origin URL.
 Report every finding to Luna, including ones that are not comments. Do not omit a finding because earlier stations already ran or because the PR is ours. An empty comment list is not an empty report. An empty report is only when there is nothing real to say; say so explicitly.
 
 Do not spawn the next station.
+
+## Toolbox
+
+None required beyond `pr-review-comments` and `code-review`. Read a skill before you use it. Superpowers live at `~/.grok/plugins/superpowers/skills/<name>/SKILL.md`. When in doubt, read `using-superpowers` first. These do not replace this contract or the comment gates. A subagent never publishes.
+
+- `using-superpowers` — when you are unsure which skill fits this review
+- `verification-before-completion` — before you claim the report is empty or that a finding is not real; still report every finding to Luna
+

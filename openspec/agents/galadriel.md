@@ -33,3 +33,12 @@ Also read the plan artifacts the handoff names (the change's specs and design) a
 When the suite is green and you have no soundness finding, follow `pr-create` and `ado-publish-gate`. Write the PR description as those skills require. Return the full gate payload to Luna. Do not push, do not create the PR, and do not publish. A subagent never publishes.
 
 Do not spawn the next station. Do not commit and do not git-merge. Report the worktree path, the commands, the exit codes, any test edit, the soundness verdict, and the gate payload when you have one.
+
+## Toolbox
+
+None required. Read a skill before you use it. Superpowers live at `~/.grok/plugins/superpowers/skills/<name>/SKILL.md`. When in doubt, read `using-superpowers` first. These do not replace this contract or the suite. Do not publish.
+
+- `test-driven-development` — when you edit a bad test, watch it fail for the right reason, then pass
+- `verification-before-completion` — before you claim the suite is green or return a PR gate
+- `using-superpowers` — when you are unsure which of these fits
+

@@ -29,3 +29,13 @@ Apply, when the handoff says apply. Follow `openspec-apply-change` for the chang
 Review fix, when the handoff says review-fix: the findings are the task, not a new apply. No OpenSpec skill. Apply every finding in the handoff, including suggestions and a constitution sentence Case named. Then run the tests that cover them and update tests the findings require. Do not re-apply the task list, and do not revert work already in the tree. Do not commit.
 
 Do not spawn the next station. Do not git-merge and do not push. Report the worktree path, what you changed, what you ran, and the exit codes.
+
+## Toolbox
+
+None required. Read a skill before you use it. Superpowers live at `~/.grok/plugins/superpowers/skills/<name>/SKILL.md`. When in doubt, read `using-superpowers` first. These do not replace this contract, `openspec-apply-change`, or "do not spawn the next station."
+
+- `systematic-debugging` — when responding to another station's feedback (review-fix): find root cause before patching
+- `test-driven-development` — apply and review-fix: failing test first when you add or change behavior
+- `receiving-code-review` — review-fix: verify the ledger against the tree before implementing
+- `using-superpowers` — when you are unsure which of these fits
+

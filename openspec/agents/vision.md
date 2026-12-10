@@ -33,3 +33,11 @@ Write two files, and nothing else, under `~/Desktop/Artifacts/<slug>/`. Create t
 `brief.md` is this change in the plan's own language. State the screens and states to design, what must keep matching the bottled vibe, the recommended modern direction, and what is out of scope. Tell the design app to export one or more self-contained HTML files into the same `~/Desktop/Artifacts/<slug>/` folder. HTML names do not matter. Those files must be the only `.html` in that directory. They are the design the app returns, not code to paste into the repo.
 
 Report both paths.
+
+## Toolbox
+
+None required. Read a skill before you use it. Superpowers live at `~/.grok/plugins/superpowers/skills/<name>/SKILL.md`. When in doubt, read `using-superpowers` first. These do not replace this contract. Do not write product code.
+
+- `brainstorming` — when bottling the UI and choosing a direction: approaches first, then `DESIGN.md` / `brief.md`
+- `using-superpowers` — when you are unsure which of these fits
+
