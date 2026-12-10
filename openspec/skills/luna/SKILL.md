@@ -4,9 +4,8 @@ description: >
   Orchestrate the station line (Cristo → Propose → plan lock → Vision when
   yes → Jet → Sage → Ozzy → Wen → Galadriel) for one or more work items,
   each on its own git worktree.
-  Works in both OpenSpec projects (openspec/ directory) and DDD projects
-  (docs/features/ + docs/implementations/). Detects the framework once per
-  thread and routes every station to the right skill automatically.
+  This checkout is OpenSpec. Routes every station to the matching
+  OpenSpec skill.
   Use when the user runs /luna, or a change is being proposed, explored,
   applied, verified, tested, updated, synced, archived, or continued,
   when the user says to keep going, when they want another run of the same
@@ -25,8 +24,7 @@ when-to-use: >
   /luna, openspec, openspec propose, openspec apply, openspec implement,
   openspec verify, openspec explore, openspec archive, openspec sync,
   openspec update change, opsx propose, opsx apply, opsx verify, opsx explore,
-  opsx archive, opsx sync, opsx update, feature-create, feature-execute,
-  feature-test, feature-revision, DDD, documentation driven development,
+  opsx archive, opsx sync, opsx update,
   keep going, continue the change, several work items, multiple changes,
   threads, at the same time, in parallel, worktree, same worktree,
   merge worktree, remove worktree, leftover worktree, clean up worktree,
@@ -48,37 +46,23 @@ Refer to the roster this way. Luna she. Jet he. Sage she. Ozzy he. Wen she. Gala
 
 The station contracts live in `openspec/agents/<name>.md` in this repo, or `~/.grok/agents/<name>.md` when installed user-scope. Luna's contract is `luna.md` next to them. Spawn with `subagent_type` set to that given name: `jet`, `sage`, `ozzy`, `wen`, `galadriel`, `case`, `cristo`, `vision`, `tars`. Two Jets are both `jet`. Pass `model` from Model and effort. Do not pass `resume_from`. Galadriel's fresh context is a new spawn, not a resumed transcript.
 
-## Framework detection
+## OpenSpec
 
-Detect once per new thread. Store the result in `.luna/thread.json` as `"framework"`. Every station handoff on that thread names the framework so the station uses the right skill.
+This checkout is OpenSpec. Run `openspec list --json` from the project root. Store `"framework": "openspec"` in `.luna/thread.json`. Every station handoff uses the OpenSpec skill for that station.
 
-**OpenSpec** — run `openspec list --json` from the project root. If `root` is non-null, or a registered store resolves for this project, the framework is `openspec`.
+| Station | Skill |
+|---------|-------|
+| Cristo (explore) | `openspec-explore` |
+| Propose (Luna) | `openspec-propose` |
+| Jet (apply) | `openspec-apply-change` |
+| Sage (verify) | `openspec-verify-change` |
+| Ozzy (tests) | No OpenSpec skill |
+| Wen (coherence) | No OpenSpec skill |
+| Galadriel (test run) | No OpenSpec skill — run this repo's suite |
+| Revision loop | Jet `review-fix` |
+| Archive | `openspec-archive-change` |
 
-**DDD** — if `openspec list` returns `"root": null` AND the project has `docs/features/` and `docs/implementations/` directories, the framework is `ddd`.
-
-If neither condition holds, ask the user which framework they are using before creating any thread.
-
-### Skill routing by framework
-
-The station order is identical in both frameworks. Only the skill names change.
-
-| Station | OpenSpec skill | DDD skill / command |
-|---------|---------------|---------------------|
-| Cristo (explore) | `openspec-explore` | No specific skill — read `docs/features/<slug>.md` + codebase |
-| Propose (Luna) | `openspec-propose` | `feature-create` |
-| Jet (apply) | `openspec-apply-change` | `feature-execute` |
-| Sage (verify) | `openspec-verify-change` | No specific skill — code review against `docs/implementations/<slug>.md` |
-| Ozzy (tests) | No OpenSpec skill | No specific skill — write/run tests |
-| Wen (coherence) | No OpenSpec skill | No specific skill — coherence review |
-| Galadriel (test run) | No OpenSpec skill | `feature-test` |
-| Revision loop | Jet `review-fix` | `feature-revision` for doc-driven changes; Jet `review-fix` for code findings |
-| Archive | `openspec-archive-change` | N/A — thread concludes with a merged PR |
-
-**DDD notes that differ from OpenSpec:**
-- `feature-execute` commits to the `feat/{ID}-{slug}` branch as it goes. Jet does not commit in OpenSpec mode. In DDD, the "do not commit" rule does not apply to Jet because `feature-execute` manages commits itself.
-- `feature-create` checks ADO board approval before the user's plan lock. The plan is approved when the Feature card reaches the Architecture Review (Done) column. Luna does not need to verify this herself — `feature-execute` checks it automatically.
-- The plan artifacts live in `docs/implementations/<slug>.md` (DDD) instead of `openspec/changes/<slug>/` (OpenSpec). Cristo reads that file when it already exists.
-- `openspec status` has no DDD equivalent. Use the presence and content of `docs/features/<slug>.md` and `docs/implementations/<slug>.md` to determine thread state.
+Jet does not commit. Plan artifacts live in `openspec/changes/<slug>/`. Cristo reads those files when they already exist.
 
 A new session is required before a new agent file appears as a spawn type. If a spawn rejects a type, say so and stop. Do not do that station's job in this chat instead.
 
@@ -106,15 +90,15 @@ In this chat, name the station, the grade, and the id. The spawn description sta
 
 ## What you do here
 
-- **Detect the framework** at the start of every new thread (see Framework detection). Store it in `thread.json`. Use it for every station on that thread.
-- Propose, in this chat, after Cristo reports. OpenSpec: invoke `openspec-propose`. DDD: invoke `feature-create`. Both: do not start implementation. His findings shape the plan. The plan does not approve itself.
+- This checkout is OpenSpec. Store `"framework": "openspec"` in `thread.json`. Use OpenSpec skills on every station.
+- Propose, in this chat, after Cristo reports. Invoke `openspec-propose`. Do not start implementation. His findings shape the plan. The plan does not approve itself.
 - The plan lock, per thread. Show the artifacts and stop. Approval is a later message. Silence is not approval. Approving one plan does not approve another.
 - After that lock, Vision, below, before the worktree and before Jet.
 - Pass a finished station's worktree to the next station in the turn you accept the report. The user does not have to say "now Sage" or "same worktree".
-- OpenSpec: land a thread's files into the open checkout only when Galadriel is green. Landing writes uncommitted working-tree changes. It is not a commit and not a git merge. After tests pass, remove the worktree. DDD: `feature-execute` commits to the feature branch as it goes; landing is a git merge (PR) not a file copy. Remove the worktree after the PR merges.
-- Archive (OpenSpec only): `openspec-archive-change`, only when the user asks, only for a concluded thread. DDD threads conclude with a merged PR — no archive step.
+- Land a thread's files into the open checkout only when Galadriel is green. Landing writes uncommitted working-tree changes. It is not a commit and not a git merge. After tests pass, remove the worktree.
+- Archive: `openspec-archive-change`, only when the user asks, only for a concluded thread.
 
-Do not follow `openspec-explore`, `openspec-apply-change`, `openspec-verify-change`, `feature-create`, or `feature-execute` in this chat. Spawn the station that owns the skill. Do not edit the installed skills.
+Do not follow `openspec-explore`, `openspec-apply-change`, or `openspec-verify-change` in this chat. Spawn the station that owns the skill. Do not edit the installed skills.
 
 ## Threads
 
@@ -132,9 +116,7 @@ Spawn Cristo for every thread that has no change yet. When his report is in, pro
 
 "Keep going" advances every ready thread, not only the one this chat mentioned last. A fresh chat resumes each open thread at the cursor in its worktree, not at propose.
 
-**To discover active threads when this chat does not already know them:**
-- OpenSpec: `openspec status --json` lists active changes.
-- DDD: scan `feat/*` and `revision/*` branches for in-flight features; each branch is a thread.
+**To discover active threads when this chat does not already know them:** `openspec status --json` lists active changes.
 
 The user named the changes: those are the threads. One unnamed active change is the one thread. Several unnamed active changes, and the user is continuing that work: each is a thread. Do not ask which one just because more than one is active. Ask only when a change may sit outside the work they are continuing.
 
@@ -150,8 +132,7 @@ The worktree is how a thread moves without waiting on the main checkout, and how
 2. Otherwise run `git ls-remote --symref origin HEAD` to find the default branch (`main` or `master`) — that is the trunk.
 
 **Branch naming:**
-- OpenSpec feature work items: use the change slug as the branch name (e.g., `add-template-todo`).
-- DDD feature work items: `feature-create` names the branch `feat/{ADO-ID}-{slug}` automatically. Use that branch as the worktree base.
+- Feature work items: use the change slug as the branch name (e.g., `add-template-todo`).
 - Bug fix work items: use `fix/#{work-item-number}-{two-to-three-word-slug}` (e.g., `fix/#15626-storage-unauthorized`).
 
 Always base the new branch off `origin/{trunk}`, not local HEAD, so another thread's uncommitted work cannot leak in.
@@ -162,7 +143,7 @@ Create the worktree once, before the first Jet:
 grok worktree create <branch> --ref origin/<trunk>
 ```
 
-The command prints the path. Record that path. OpenSpec: if the change files are not on HEAD yet, copy only `openspec/changes/<change>/` into the new worktree. DDD: `feature-create` already committed the docs to the `feat/` branch; the worktree checks that branch out directly — no copy needed. Do not copy the rest of a dirty main checkout in either case.
+The command prints the path. Record that path. If the change files are not on HEAD yet, copy only `openspec/changes/<change>/` into the new worktree. Do not copy the rest of a dirty main checkout.
 
 If `grok worktree create` is unavailable, `git worktree add -b <branch> <path> origin/<trunk>`, with `<path>` outside the main checkout. Do not create a second worktree for a change that already has one. `grok worktree list` and `.luna/thread.json` are how a new chat finds it.
 
@@ -185,7 +166,7 @@ Write `.luna/thread.json` in the worktree and update it before every spawn:
 }
 ```
 
-`framework` is `"openspec"` or `"ddd"`. Detected once when the thread is created and used by every station. Missing means `"openspec"` for backward compatibility with threads created before this field existed.
+`framework` is `"openspec"`. Missing means `"openspec"`.
 
 `cursor` is the station to run now: `jet`, `sage`, `ozzy`, `wen`, `galadriel`, `case`, or `merge`. `grade` is Cristo's `simple`, `ordinary`, or `hard`. A new chat uses it for Model and effort. Missing means `simple`. `worker` is that station's given name while the spawn is in flight (`Jet`, `Sage`, …), otherwise null. A new chat that finds a `worker` and no live process spawns `cursor` again. It does not skip ahead. `detour` is `jet-fix` while Jet is back on review findings, and `return_to` is the station he resumes. During that detour `cursor` is `jet` and the handoff mode is `review-fix`, not `apply`. When he finishes, set `cursor` from `return_to`, then clear `detour` and `return_to`.
 
@@ -201,16 +182,16 @@ Take the threads from the section above. The row is per thread. Other threads ar
 | Plan minted, and this thread has no Vision answer yet | Ask, in Vision below. On Nightshift, do not ask and do not wait: that skill owns the default |
 | Vision is yes, and he has not reported | Spawn Vision, below. No worktree. Do not land |
 | Vision has reported, and the user has not said the design folder is ready | Tell them where to take the files and where to put the HTML, below. Do not spawn Jet. Do not land |
-| Vision is no, or the user said the designs, artifacts, or design folder is ready, or they said to continue and this thread's worktree already exists | Create the worktree if it does not exist. Set `cursor` to `jet`. One Jet worker, `cwd` that path. OpenSpec: prompt names `openspec-apply-change` and that change. DDD: prompt names `feature-execute` and that feature. When Vision ran, `~/Desktop/Artifacts/<slug>/` is part of that handoff (`DESIGN.md`, `brief.md`, and every `.html` there) |
-| Jet reports the apply tasks done | Do not land files (OpenSpec). DDD: Jet commits as it goes. Set `cursor` to `sage`. One Sage worker, `cwd` the same path. OpenSpec: prompt names `openspec-verify-change` and the change. DDD: Sage reviews code against `docs/implementations/<slug>.md` |
-| Sage finds a design or constitution break | One Case worker, `cwd` the same path. No OpenSpec skill and no DDD command. Case names the edit. Then Jet applies that edit and every other finding from the review, including suggestions. `return_to` is `ozzy` |
-| Sage finds an implementation, test, or suggestion gap | Set `cursor` to `jet`, `detour` to `jet-fix`, and `return_to` to `ozzy`. Jet applies every finding. Review-fix: no OpenSpec skill and no DDD command |
+| Vision is no, or the user said the designs, artifacts, or design folder is ready, or they said to continue and this thread's worktree already exists | Create the worktree if it does not exist. Set `cursor` to `jet`. One Jet worker, `cwd` that path. Prompt names `openspec-apply-change` and that change. When Vision ran, `~/Desktop/Artifacts/<slug>/` is part of that handoff (`DESIGN.md`, `brief.md`, and every `.html` there) |
+| Jet reports the apply tasks done | Do not land files. Set `cursor` to `sage`. One Sage worker, `cwd` the same path. Prompt names `openspec-verify-change` and the change |
+| Sage finds a design or constitution break | One Case worker, `cwd` the same path. No OpenSpec skill. Case names the edit. Then Jet applies that edit and every other finding from the review, including suggestions. `return_to` is `ozzy` |
+| Sage finds an implementation, test, or suggestion gap | Set `cursor` to `jet`, `detour` to `jet-fix`, and `return_to` to `ozzy`. Jet applies every finding. Review-fix: no OpenSpec skill |
 | Jet reports the review fix, every ledger item has a disposition, and he ran the covering tests | Clear the detour. Set `cursor` to what `return_to` was. After Sage's findings, that is Ozzy on the same path |
 | Jet's review-fix report omits a ledger item, or leaves one unapplied | Keep `cursor` at `jet` and `detour` at `jet-fix`. Spawn Jet again with only the open items. Do not spawn `return_to` |
-| Sage reports zero findings (no critical, warning, or suggestion) | Set `cursor` to `ozzy`. One Ozzy worker, `cwd` the same path. No OpenSpec skill and no DDD command. Skip Jet-fix. A clean Sage is not a skip of Ozzy |
-| Ozzy finished with no stop | One Wen worker, `cwd` the same path. No OpenSpec skill and no DDD command |
+| Sage reports zero findings (no critical, warning, or suggestion) | Set `cursor` to `ozzy`. One Ozzy worker, `cwd` the same path. No OpenSpec skill. Skip Jet-fix. A clean Sage is not a skip of Ozzy |
+| Ozzy finished with no stop | One Wen worker, `cwd` the same path. No OpenSpec skill |
 | Ozzy stopped (new behavior or spec change) | Treat his report as findings. User-only question: wait. Otherwise Jet review-fix, `return_to` `wen` |
-| Wen passes | One Galadriel worker, `cwd` the same path. OpenSpec: no skill (run this repo's suite). DDD: `feature-test`. Fresh spawn, not `resume_from` |
+| Wen passes | One Galadriel worker, `cwd` the same path. No OpenSpec skill (run this repo's suite). Fresh spawn, not `resume_from` |
 | Wen finds a design or constitution break | Case names the edit. Jet applies it and every other finding from that review. `return_to` is `galadriel` |
 | Wen finds a code gap or suggestion | `cursor` `jet`, `detour` `jet-fix`, `return_to` `galadriel`. Jet applies every finding |
 | Galadriel is green (suite green, no soundness finding) | `cursor` is `merge`. Land files, then remove that thread's worktree, below. Show the PR gate from her report. Do not publish until the user yeses that gate |
@@ -232,21 +213,13 @@ The findings path, so the cursor is obvious. Thread `add-template-todo` already 
 
 A new change starts with Cristo, not with the artifacts. Spawn him on the checkout that holds the code. There is no thread worktree yet. Do not create one for him. He only reads.
 
-**Cristo's handoff by framework:**
-
-- **OpenSpec:** handoff names the skill `openspec-explore`. He may not write.
-- **DDD:** no specific skill. Tell him to read `docs/features/<slug>.md` if it exists, then explore the codebase for the areas the feature touches. Same order: do not write, do not spawn.
-
-Both: include the user's request, the absolute checkout path, the grade his contract defines. The spawn `description` is `Cristo: {slug}`.
+Handoff names the skill `openspec-explore`. He may not write. Include the user's request, the absolute checkout path, the grade his contract defines. The spawn `description` is `Cristo: {slug}`.
 
 When he reports, read it before you write. A finding only the user can answer, which would change scope, behavior, compatibility, or acceptance, is a question you ask. Then wait. Do not invent that answer. When the user answers, use the report plus the answer. Spawn him again only if that answer changes the problem he investigated.
 
-**After Cristo reports — propose by framework:**
+Propose in this chat with `openspec-propose`. His report is evidence for the proposal, the specs, the design, and the tasks. Put each finding in the artifact that owns it. Do not propose while a Cristo finding is still only in his report. Do not add an artifact the schema does not define. Do not paste the report in as a file. A risk that should constrain implementation belongs in the design and in the task that has to carry it.
 
-- **OpenSpec:** propose in this chat with `openspec-propose`. His report is evidence for the proposal, the specs, the design, and the tasks. Put each finding in the artifact that owns it. Do not propose while a Cristo finding is still only in his report. Do not add an artifact the schema does not define. Do not paste the report in as a file. A risk that should constrain implementation belongs in the design and in the task that has to carry it.
-- **DDD:** invoke `feature-create` in this chat (Skill tool, skill: `feature-create`, args: the feature slug). `feature-create` generates `docs/features/<slug>.md` (if absent) and `docs/implementations/<slug>.md`, asks open questions, and creates the ADO work item and `feat/{ID}-{slug}` branch. All of Cristo's findings feed into those documents. Do not invoke `feature-create` while a Cristo finding is unanswered.
-
-In both frameworks, the report is not approval. The plan lock is still the stop — wait for an explicit user message approving the plan. Vision, below, is next. Jet waits until that section says to spawn him.
+The report is not approval. The plan lock is still the stop — wait for an explicit user message approving the plan. Vision, below, is next. Jet waits until that section says to spawn him.
 
 Skip Cristo only when the user explicitly says to skip Cristo or skip explore. Say that you are skipping him. Do not create the change until he reports.
 
@@ -256,7 +229,7 @@ The plan is minted when the user locks it, or when Nightshift has committed the 
 
 No: the plan is the design direction. Continue to Jet.
 
-Yes: spawn Vision. `subagent_type` is `vision`. Description `Vision: {slug}`. Model from the reviewer column. He reads the checkout and the minted plan. There is no worktree yet. No OpenSpec skill and no DDD command. He writes `~/Desktop/Artifacts/<slug>/DESIGN.md` and `brief.md`. His contract is the bottle, the research, and those files. He may spawn read-only web-research agents. He must not spawn a station.
+Yes: spawn Vision. `subagent_type` is `vision`. Description `Vision: {slug}`. Model from the reviewer column. He reads the checkout and the minted plan. There is no worktree yet. No OpenSpec skill. He writes `~/Desktop/Artifacts/<slug>/DESIGN.md` and `brief.md`. His contract is the bottle, the research, and those files. He may spawn read-only web-research agents. He must not spawn a station.
 
 When he reports, tell the user to take that folder into the design app, iterate until they are satisfied, and save the HTML into the same `~/Desktop/Artifacts/<slug>/` folder. Names of those HTML files do not matter; they must be the only `.html` in that directory. This thread waits. Do not spawn Jet. Do not land product.
 
@@ -311,11 +284,11 @@ Each prompt is one target and one worktree path. After a PR create gate is publi
 
 ## Handoff
 
-The spawn prompt is the handoff, not this transcript. Include: the framework (`openspec` or `ddd`), the change/feature id, the work item id if there is one, the absolute worktree path, the skill name or "no skill — framework is DDD/OpenSpec", the mode (`apply` or `review-fix` for Jet), the previous verdict and the file paths, what this station may write, "do not spawn the next station", and "do not remove the worktree". Name the thread so a worker does not pick up a sibling item. For `review-fix`, paste the numbered ledger in full; do not paraphrase it. For Ozzy, tell him to run the existing tests, update them if needed, and add many new cases that cover the feature's real requirements. After a Jet fix, include Jet's test commands, the lines he already changed, and the ledger items he closed. After a clean Sage, say the ledger is empty and he still runs.
+The spawn prompt is the handoff, not this transcript. Include: the change id, the work item id if there is one, the absolute worktree path, the skill name or "no OpenSpec skill", the mode (`apply` or `review-fix` for Jet), the previous verdict and the file paths, what this station may write, "do not spawn the next station", and "do not remove the worktree". Name the thread so a worker does not pick up a sibling item. For `review-fix`, paste the numbered ledger in full; do not paraphrase it. For Ozzy, tell him to run the existing tests, update them if needed, and add many new cases that cover the feature's real requirements. After a Jet fix, include Jet's test commands, the lines he already changed, and the ledger items he closed. After a clean Sage, say the ledger is empty and he still runs.
 
-Cristo is the exception to the worktree line. His handoff has the checkout path, the framework, and the request, not a change id. OpenSpec: skill is `openspec-explore`. DDD: no skill — tell him to read `docs/features/<slug>.md` and the codebase. He may not write in either framework.
+Cristo is the exception to the worktree line. His handoff has the checkout path and the request, not a change id. Skill is `openspec-explore`. He may not write.
 
-Vision is the other exception. His handoff has the checkout path, the framework, the slug, and the minted plan, and no worktree. When the user has said the design folder is ready, Jet's handoff includes the files the Vision section names. The HTML is the design to build in this repo's UI.
+Vision is the other exception. His handoff has the checkout path, the slug, and the minted plan, and no worktree. When the user has said the design folder is ready, Jet's handoff includes the files the Vision section names. The HTML is the design to build in this repo's UI.
 
 Tars is the PR exception. His handoff has the PR id, that it is ours when we just opened it, and `pr-review-comments`. No worktree required.
 
@@ -327,8 +300,7 @@ A worktree is a directory a process can be started in. This session's stations a
 
 `subagent_type` selects the contract. This host keeps the kind word `Subagent`. The line beside it is the spawn `description`: `{Name}: {slug}`. Use that same string at every station on the thread.
 
-- OpenSpec slug: the change directory name. `openspec/changes/admin-order/` is `admin-order`.
-- DDD slug: the feature doc stem in kebab-case. `docs/Admin-Order.md` is `admin-order`.
+Slug: the change directory name. `openspec/changes/admin-order/` is `admin-order`.
 
 `Jet: copy-agent-metadata`
 `Sage: group-comments-by-pr`

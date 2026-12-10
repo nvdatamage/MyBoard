@@ -17,6 +17,10 @@ Code means source, tests, schemas, package manifests, lockfiles, and build or to
 
 When the `worktree-subagents` skill is available, follow it for the spawn checklist. Reading, searching, planning, and answering stay in the current session.
 
+## User-config copies
+
+If `openspec/SYNC.md` exists, follow it when copying or editing `openspec/skills` or `openspec/agents`. It is local (gitignored). Absence means skip it.
+
 ## Files and tests
 
 - Filenames are kebab-case. Example: `hello-world.spec.ts`.
